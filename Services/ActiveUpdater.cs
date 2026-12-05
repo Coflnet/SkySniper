@@ -20,6 +20,18 @@ namespace Coflnet.Sky.Sniper.Services
 
         private Task intermediateRefresh;
 
+        /// <summary>
+        /// Only a listing that existed when the oldest queued summary was taken is missing from every summary because it
+        /// is gone. A newer one may simply not be in them yet: the updater splits each summary into parts that arrive one
+        /// by one, and new auctions reach the lbin lists before the summary of their update does.
+        /// </summary>
+        private DateTime LatestSafeRemovalListingTime(DateTime now)
+        {
+            var oldestSumary = RecentUpdates.Where(r => r != null).Min(r => r.Time);
+            var minimumAge = now.AddMinutes(-0.5);
+            return oldestSumary < minimumAge ? oldestSumary : minimumAge;
+        }
+
         public async Task ProcessSumary(AhStateSumary sum)
         {
             // copy the sumary to prevent it from being modified
@@ -40,7 +52,7 @@ namespace Coflnet.Sky.Sniper.Services
                     completeLookup[item.Key] = item.Value;
                 }
             }
-            var removeBefore = DateTime.UtcNow.AddMinutes(-0.5);
+            var removeBefore = LatestSafeRemovalListingTime(DateTime.UtcNow);
             await Task.Yield();
 
             foreach (var item in sniper.Lookups)
