@@ -3791,7 +3791,7 @@ ORDER BY l.`AuctionId`  DESC;
         private long AttributeValueEstimateForCap(string tag, RankElem v, List<RankElem> breakdown, PriceLookup lookup)
         {
             var comboValue = 0L;
-            var both = breakdown.Where(b => Constants.AttributeKeys.Contains(b.Modifier.Key)).ToDictionary(e => e.Modifier.Key, e => e.Modifier.Value);
+            var both = breakdown.Where(b => Constants.AttributeKeys.Contains(b.Modifier.Key)).GroupBy(e => e.Modifier.Key).ToDictionary(g => g.Key, g => g.First().Modifier.Value);
             if (HasAttributeCombo(v.Modifier, both, tag))
             {
                 var lowestTwo = lookup.Lookup
@@ -5606,6 +5606,29 @@ ORDER BY l.`AuctionId`  DESC;
             {"INFERNO_ROD", ["MAGMA_ROD"]}
         };
 
+        /// <summary>
+        /// Value per modifier/reforge/enchant key. A breakdown can hold the same key twice: the unlocked_slots
+        /// converter rewrites the modifier list while it is iterated, so the filtered unlocked_slots is evaluated
+        /// again and appended. That later entry prices the same slots again, so the last entry wins; summing would
+        /// count the gemstone slots twice, and <c>ToDictionary</c> throws.
+        /// </summary>
+        internal static Dictionary<string, long> LastValueByKey(IEnumerable<RankElem> breakdown, Func<RankElem, long> valueOf)
+        {
+            var result = new Dictionary<string, long>();
+            foreach (var elem in breakdown)
+                result[BreakdownKey(elem)] = valueOf(elem);
+            return result;
+        }
+
+        private static string BreakdownKey(RankElem v)
+        {
+            if (v.Modifier.Key != default)
+                return v.Modifier.Key;
+            if (v.Reforge != default)
+                return v.Reforge.ToString();
+            return v.Enchant.Type.ToString();
+        }
+
         private void CraftCostFinder(SaveAuction auction, (string tag, long costSubstract) itemGroupTag, PriceLookup lookup, double medPrice, KeyWithValueBreakdown basekey)
         {
             var componentGuess = basekey.ValueBreakdown.Sum(c => c.IsEstimate ? GetValueEstimate(c) : c.Value);
@@ -5617,14 +5640,7 @@ ORDER BY l.`AuctionId`  DESC;
             {
                 return; // runes are not crafted so makes not sense to report them
             }
-            var valueLookup = basekey.ValueBreakdown.ToDictionary(v =>
-            {
-                if (v.Modifier.Key != default)
-                    return v.Modifier.Key;
-                if (v.Reforge != default)
-                    return v.Reforge.ToString();
-                return v.Enchant.Type.ToString();
-            }, c => c.IsEstimate ? GetValueEstimate(c) : AdjustFixedValue(c));
+            var valueLookup = LastValueByKey(basekey.ValueBreakdown, c => c.IsEstimate ? GetValueEstimate(c) : AdjustFixedValue(c));
             var cleanCost = GetCleanItemPrice(itemGroupTag.tag, basekey, lookup);
             if (BreakDownIncludesItem(itemGroupTag, basekey))
             {

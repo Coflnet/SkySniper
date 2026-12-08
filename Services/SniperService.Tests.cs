@@ -1076,6 +1076,24 @@ namespace Coflnet.Sky.Sniper
         }
 
         [Test]
+        public void CraftCostValueLookupKeepsLastValueOfDuplicateKeys()
+        {
+            var breakdown = new List<SniperService.RankElem>
+            {
+                new(new KeyValuePair<string, string>("unlocked_slots", "COMBAT_0"), 100),
+                new(new KeyValuePair<string, string>("unlocked_slots", "COMBAT_0,COMBAT_1"), 250),
+                new(new KeyValuePair<string, string>("rarity_upgrades", "1"), 7)
+            };
+
+            Dictionary<string, long> lookup = null;
+            Action act = () => lookup = SniperService.LastValueByKey(breakdown, c => c.Value);
+
+            act.Should().NotThrow();
+            lookup["unlocked_slots"].Should().Be(250);
+            lookup["rarity_upgrades"].Should().Be(7);
+        }
+
+        [Test]
         public void CraftCostOfRunesNotInflated()
         {
             var auction = highestValAuction.Dupplicate();
