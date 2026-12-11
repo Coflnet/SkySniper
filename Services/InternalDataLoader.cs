@@ -123,11 +123,7 @@ namespace Coflnet.Sky.Sniper.Services
         {
             await kafkaCreator.CreateTopicIfNotExist(LowPricedAuctionTopic);
             FlipProducer = kafkaCreator.BuildProducer<string, LowPricedAuction>(true, pb => pb);
-            aiFinder.Start(flip =>
-            {
-                Produceflip(flip, FlipProducer);
-                FoundPartialFlip?.Invoke(flip);
-            }, IsProcessingNewAuctions);
+            StartAiFinder(flip => Produceflip(flip, FlipProducer));
             if (ShouldProduceFound())
             {
                 Console.WriteLine("starting producer\n-----------------");
@@ -142,6 +138,9 @@ namespace Coflnet.Sky.Sniper.Services
             }
             FlipProducer.Dispose();
         }
+
+        internal void StartAiFinder(Action<LowPricedAuction> publishToKafka)
+            => aiFinder.Start(publishToKafka, IsProcessingNewAuctions, onCandidate: flip => FoundPartialFlip?.Invoke(flip));
 
         /// <summary>True while the shard workers process a batch of new auctions</summary>
         internal bool IsProcessingNewAuctions() => Volatile.Read(ref batchesInFlight) > 0;

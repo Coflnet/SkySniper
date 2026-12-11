@@ -45,6 +45,28 @@ public class InternalDataLoaderTest
         Assert.That(loader.IsProcessingNewAuctions(), Is.False, "a failed batch is not in flight any more");
     }
 
+    [Test]
+    public void AiCandidateRaisesFoundPartialFlipWithoutPublishingToKafka()
+    {
+        var finder = new RecordingAiFinder();
+        using var loader = Loader(finder);
+        var produced = new List<LowPricedAuction>();
+        var observed = new List<LowPricedAuction>();
+        loader.FoundPartialFlip += observed.Add;
+        loader.StartAiFinder(produced.Add);
+        var flip = new LowPricedAuction { Finder = LowPricedAuction.FinderType.AI };
+
+        finder.OnCandidate(flip);
+
+        observed.Should().Equal(flip);
+        produced.Should().BeEmpty();
+
+        finder.Publish(flip);
+
+        produced.Should().Equal(flip);
+        observed.Should().Equal(flip);
+    }
+
     /// <summary>Each tag's replay scope ends with its own replay, also when that replay failed, and the next tag still replays</summary>
     [Test]
     public async Task AiHistoryReplayEndsEachTagsScopeAfterItsReplay()
@@ -95,6 +117,8 @@ internal sealed class RecordingAiFinder(params string[] tags) : IAiFinder
     public string FailingTag { get; init; }
     public bool FailToBegin { get; init; }
     public AiEstimate Estimated { get; set; }
+    public Action<LowPricedAuction> Publish { get; private set; }
+    public Action<LowPricedAuction> OnCandidate { get; private set; }
     public string Variant => "recording";
     public bool Active => true;
     public IEnumerable<string> ModelTags => tags;
@@ -118,7 +142,13 @@ internal sealed class RecordingAiFinder(params string[] tags) : IAiFinder
     }
 
     public Task<AiEstimate> Estimate(SaveAuction auction) => Task.FromResult(Estimated);
-    public void Start(Action<LowPricedAuction> publish, Func<bool> pause = null) { }
+
+    public void Start(Action<LowPricedAuction> publish, Func<bool> pause = null, Action<LowPricedAuction> onCandidate = null)
+    {
+        Publish = publish;
+        OnCandidate = onCandidate;
+    }
+
     public Task AddSale(SaveAuction auction) => Task.CompletedTask;
     public Task Retrain(string tag, CancellationToken cancellationToken, DateTime totalStart, Func<SaveAuction, Task> addSale) => Task.CompletedTask;
     public Task TrainFromTracker(IEnumerable<FlipTracker.Client.Model.ComplicatedFlip> flips) => Task.CompletedTask;
