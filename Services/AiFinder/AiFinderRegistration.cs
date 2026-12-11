@@ -27,6 +27,7 @@ public static partial class AiFinderRegistration
     private static IServiceCollection AddBuiltIn(IServiceCollection services, IConfiguration config, bool trains, string? instance, Action<string>? report)
     {
         // already validated by ConfigurationProblem, so this does not throw
+        var publishFlips = PublishesFlips(config);
         var settings = AiFinderSettings.From(config.GetSection(AiFinderSettings.Section), trains);
         settings.RequireValuesFor(hostHasValues: true);
         // the manager trains and stores the models, every other instance (workers, edge instances) only loads them
@@ -42,7 +43,7 @@ public static partial class AiFinderRegistration
             sp.GetRequiredService<AiFlipFinder>(), sp.GetRequiredService<AiFeatureExtractor>(), sp.GetRequiredService<SniperService>(),
             sp.GetService<ItemDetails>(), sp.GetRequiredService<ILogger<SkyAiFinderAdapter>>(), settings, report,
             () => sp.GetService<IMayorService>() is { } mayors ? new MayorServiceLookup(mayors).GetMayor(DateTime.UtcNow) : null,
-            costsReady: CostsReady(settings, sp)));
+            costsReady: CostsReady(settings, sp), publishFlips: publishFlips));
     }
 
     /// <summary>With the premium cap on, the finder waits for the first cost snapshot; without it nothing reads the costs</summary>
