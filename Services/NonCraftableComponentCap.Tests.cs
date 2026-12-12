@@ -33,6 +33,8 @@ public class NonCraftableComponentCapTests
     [TestCase("HelixHelmetForestPledgeA.json", 28_011_452)]
     [TestCase("HelixHelmetForestPledgeB.json", 28_040_359)]
     [TestCase("HelixHelmetForestPledgeScuba.json", 21_000_000)]
+    [TestCase("PetSkeletonExpA.json", 11_449_344)]
+    [TestCase("PetSkeletonExpB.json", 12_060_647)]
     public void FindsListingBelowReferencesWithoutExceedingLaterSale(string fixtureName, long expectedTarget)
     {
         var fixture = Fixture.Load(fixtureName);
@@ -451,6 +453,9 @@ public class NonCraftableComponentCapTests
             return service;
         service.Lookups[fixture.Auction.Tag] = fixture.CreateLookup();
         service.RefreshLookup(fixture.Auction.Tag);
+        // Pet bucket caps need neighbouring prices and reference ages from a warm lookup.
+        if (fixture.IsSkeleton)
+            service.RefreshLookup(fixture.Auction.Tag);
         service.State = SniperState.FullyLoaded;
         return service;
     }
@@ -473,6 +478,7 @@ public class NonCraftableComponentCapTests
         public Dictionary<string, double> Bazaar = new();
         public ApiSaveAuction Auction;
         public Dictionary<string, ReferenceAuctions> Lookup = new();
+        public bool IsSkeleton => Auction.Tag == "PET_SKELETON";
 
         public static Fixture Load(string name)
         {
@@ -486,6 +492,9 @@ public class NonCraftableComponentCapTests
         public PriceLookup CreateLookup()
         {
             var lookup = new PriceLookup { CleanPricePerTier = new(CleanPricePerTier) };
+            // The clean-price filter matches each buyer's first reference. Hash by tier to keep that order stable.
+            if (IsSkeleton)
+                lookup.Lookup = new(1, Lookup.Count, EqualityComparer<AuctionKey>.Create(Equals, key => (int)key.Tier));
             foreach (var bucket in Lookup)
                 lookup.Lookup[ParseKey(bucket.Key)] = bucket.Value;
             return lookup;
