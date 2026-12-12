@@ -48,7 +48,8 @@
     <PackageReference Include="Coflnet.Sky.Mayor.Client" Version="0.5.0" />
     <PackageReference Include="JWT" Version="11.1.0" />
     <PackageReference Include="Coflnet.Sky.Crafts.Client" Version="0.14.1" />
-    <PackageReference Include="Microsoft.AspNetCore.Mvc.NewtonsoftJson" Version="10.0.15" />
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.NewtonsoftJson" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(Configuration)' == 'Release'">
