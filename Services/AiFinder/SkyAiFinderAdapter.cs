@@ -29,7 +29,9 @@ public sealed class SkyAiFinderAdapter : IAiFinder, IDisposable
     private readonly AiFlipWorker worker;
     private readonly Func<string, ISoldAuctionSource>? soldAuctions;
     private readonly Func<bool> costsReady;
+    private readonly bool publishFlips;
     private readonly List<Timer> timers = new();
+    private Action<LowPricedAuction>? onCandidate;
     private int started;
 
     /// <param name="report">Where the summary lines go; the logger when null</param>
@@ -38,7 +40,7 @@ public sealed class SkyAiFinderAdapter : IAiFinder, IDisposable
     /// <param name="soldAuctions">Where a tag's sold auctions are replayed from; the auction database when null and <paramref name="itemDetails"/> is set</param>
     public SkyAiFinderAdapter(ISelfLearningFlipFinderService model, AiFlipFinder flipFinder, AiFeatureExtractor extractor, SniperService sniper,
         ItemDetails? itemDetails, ILogger<SkyAiFinderAdapter> logger, AiFinderSettings settings, Action<string>? report = null, Func<string?>? currentMayor = null,
-        Func<string, ISoldAuctionSource>? soldAuctions = null, Func<bool>? costsReady = null)
+        Func<string, ISoldAuctionSource>? soldAuctions = null, Func<bool>? costsReady = null, bool publishFlips = true)
     {
         this.costsReady = costsReady ?? (() => true);
         this.model = model;
@@ -48,8 +50,18 @@ public sealed class SkyAiFinderAdapter : IAiFinder, IDisposable
         this.settings = settings;
         this.report = report ?? (line => logger.LogInformation("{Line}", line));
         this.currentMayor = currentMayor ?? (() => null);
-        worker = new AiFlipWorker(flipFinder.Check, tag => this.costsReady() && model.IsRelevantItem(tag), logger, settings.Worker);
+        this.publishFlips = publishFlips;
+        worker = new AiFlipWorker(publishFlips ? flipFinder.Check : CheckWithoutPublishing,
+            tag => this.costsReady() && model.IsRelevantItem(tag), logger, settings.Worker);
         this.soldAuctions = soldAuctions ?? DatabaseSales(itemDetails);
+
+        LowPricedAuction? CheckWithoutPublishing(SaveAuction auction)
+        {
+            if (flipFinder.Check(auction) is { } flip)
+                onCandidate?.Invoke(flip);
+            // The worker counts every returned flip towards publication latency.
+            return null;
+        }
     }
 
     private static Func<string, ISoldAuctionSource>? DatabaseSales(ItemDetails? itemDetails)
@@ -65,14 +77,15 @@ public sealed class SkyAiFinderAdapter : IAiFinder, IDisposable
 
     public IReadOnlyList<string> ActiveTags => settings.Model.ActiveTags.Order(StringComparer.Ordinal).ToList();
 
-    public void Start(Action<LowPricedAuction> publish, Func<bool>? pause = null)
+    public void Start(Action<LowPricedAuction> publish, Func<bool>? pause = null, Action<LowPricedAuction>? onCandidate = null)
     {
         if (Interlocked.Exchange(ref started, 1) == 1)
             return;
-        report($"AI finder settings: {settings.Describe()}; sniper values asked: {extractor.AsksSniper}");
+        this.onCandidate = onCandidate;
+        report($"AI finder settings: {settings.Describe()}; sniper values asked: {extractor.AsksSniper}; publishes flips: {publishFlips}");
         if (FeatureWriter.NumberFormatProblem() is { } problem)
             logger.LogWarning("AI finder: {Problem}", problem);
-        worker.Start(publish, pause);
+        worker.Start(publish + onCandidate, pause);
         sniper.AuctionTested += auction => worker.Enqueue(auction);
         model.StartLoading(pause, took => { report($"AI finder read the stored models in {took.TotalSeconds:0.0} s"); Summarize(); });
         timers.Add(new Timer(_ => Summarize(), null, SummaryInterval, SummaryInterval));

@@ -21,7 +21,7 @@ public interface IAiFinder
     /// <summary>Which finder this build contains, logged once at startup</summary>
     string Variant { get; }
 
-    /// <summary>Whether this instance finds AI flips at all</summary>
+    /// <summary>Whether this instance runs AI valuation and candidate detection</summary>
     bool Active { get; }
 
     /// <summary>Tags the finder has models for</summary>
@@ -31,11 +31,12 @@ public interface IAiFinder
     IReadOnlyList<string> ActiveTags { get; }
 
     /// <summary>
-    /// Starts valuing new auctions in the background: the sniper hands each tested auction over without waiting, flips go
-    /// to <paramref name="publish"/> on the finder's own thread
+    /// Starts valuing new auctions in the background. Both callbacks run on the finder's own thread.
     /// </summary>
+    /// <param name="publish">Receives flips only when publishing is enabled</param>
     /// <param name="pause">While it returns true the finder does not value anything, for hosts that want every core while they process new auctions</param>
-    void Start(Action<LowPricedAuction> publish, Func<bool>? pause = null);
+    /// <param name="onCandidate">Receives detected flips even when publishing is disabled</param>
+    void Start(Action<LowPricedAuction> publish, Func<bool>? pause = null, Action<LowPricedAuction>? onCandidate = null);
 
     /// <summary>Learns from a sold auction (training instance) or moves the price levels with it (instances that only load models)</summary>
     Task AddSale(SaveAuction auction);
@@ -81,7 +82,7 @@ public sealed class NoAiFinder(string variant = NoAiFinder.VariantName) : IAiFin
     public bool Active => false;
     public IEnumerable<string> ModelTags => [];
     public IReadOnlyList<string> ActiveTags => [];
-    public void Start(Action<LowPricedAuction> publish, Func<bool>? pause = null) { }
+    public void Start(Action<LowPricedAuction> publish, Func<bool>? pause = null, Action<LowPricedAuction>? onCandidate = null) { }
     public Task AddSale(SaveAuction auction) => Task.CompletedTask;
     public IDisposable BeginReplay(string tag) => NoReplay.Instance;
     public Task ReplayHistory(string tag, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -104,8 +105,9 @@ public sealed class NoAiFinder(string variant = NoAiFinder.VariantName) : IAiFin
 /// <summary>Registers the AI finder of this build: SkyAIFinder when it was built in and is enabled, <see cref="NoAiFinder"/> otherwise</summary>
 public static partial class AiFinderRegistration
 {
-    private static readonly Gauge VariantGauge = Metrics.CreateGauge("sky_ai_finder_variant",
-        "Always 1, labelled with the AI finder variant of this instance and whether it finds AI flips (active 1) or not (0)", "variant", "active");
+    internal static readonly Gauge VariantGauge = Metrics.CreateGauge("sky_ai_finder_variant",
+        "Always 1. Labels show the finder variant and whether detection and publishing are enabled (1) or disabled (0).",
+        "variant", "active", "publishing");
 
     /// <param name="trains">Whether this instance trains and stores models (the manager); others only load them</param>
     /// <param name="instance">Name carried on every flip of an edge instance, null centrally</param>
@@ -118,7 +120,8 @@ public static partial class AiFinderRegistration
         if (problem != null)
             Console.Error.WriteLine($"Error: AI finder is off because its configuration is invalid: {problem}");
         var (active, variant) = Describe(config);
-        VariantGauge.WithLabels(variant, active ? "1" : "0").Set(1);
+        var publishing = active && PublishesFlips(config);
+        VariantGauge.WithLabels(variant, active ? "1" : "0", publishing ? "1" : "0").Set(1);
         if (problem != null)
             return services.AddSingleton<IAiFinder>(new NoAiFinder(NoAiFinder.InvalidName));
         if (!IsEnabled(config))
@@ -141,7 +144,10 @@ public static partial class AiFinderRegistration
     {
         try
         {
-            return IsEnabled(config) ? SettingsProblem(config) : null;
+            if (!IsEnabled(config))
+                return null;
+            _ = PublishesFlips(config);
+            return SettingsProblem(config);
         }
         catch (Exception e) when (e is ArgumentException or FormatException or OverflowException)
         {
@@ -149,17 +155,20 @@ public static partial class AiFinderRegistration
         }
     }
 
-    /// <exception cref="ArgumentException">AI_FINDER:ENABLED is set to something else than true/1/yes/on or false/0/no/off</exception>
-    internal static bool IsEnabled(IConfiguration config)
+    internal static bool IsEnabled(IConfiguration config) => ReadSwitch(config, "AI_FINDER:ENABLED");
+
+    internal static bool PublishesFlips(IConfiguration config) => ReadSwitch(config, "AI_FINDER:PUBLISH");
+
+    private static bool ReadSwitch(IConfiguration config, string key)
     {
-        var value = config["AI_FINDER:ENABLED"];
+        var value = config[key];
         if (string.IsNullOrWhiteSpace(value))
             return true;
         return value.Trim().ToLowerInvariant() switch
         {
             "true" or "1" or "yes" or "on" => true,
             "false" or "0" or "no" or "off" => false,
-            _ => throw new ArgumentException($"AI_FINDER:ENABLED has the invalid value '{value}', expected true or false")
+            _ => throw new ArgumentException($"{key} has the invalid value '{value}', expected true or false")
         };
     }
 

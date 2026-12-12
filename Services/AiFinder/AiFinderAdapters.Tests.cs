@@ -4,13 +4,19 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Coflnet.Sky.Core;
+using Coflnet.Sky.Sniper.Controllers;
+using Coflnet.Sky.Sniper.Models;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Coflnet.Sky.AIFinder.Model;
 using Coflnet.Sky.AIFinder;
 using AwesomeAssertions;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using TrackerFlip = Coflnet.Sky.FlipTracker.Client.Model.ComplicatedFlip;
 
@@ -97,6 +103,93 @@ public class AiFinderAdaptersTests
         model.Shared.Should().Equal("Diana");
     }
 
+    [TestCase(null, true)]
+    [TestCase("true", true)]
+    [TestCase("false", false)]
+    public async Task ReadyCandidatesAreAlwaysLoggedAndOnlyPublishedWhenEnabled(string? publish, bool shouldPublish)
+    {
+        var logger = new FlipLogger();
+        using var services = FinderServices(publish, logger: logger);
+        var finder = services.GetRequiredService<IAiFinder>();
+        var sniper = services.GetRequiredService<SniperService>();
+        var published = new List<LowPricedAuction>();
+        var observed = new TaskCompletionSource<LowPricedAuction>(TaskCreationOptions.RunContinuationsAsynchronously);
+        finder.Start(published.Add, onCandidate: flip => observed.TrySetResult(flip));
+
+        sniper.TestNewAuction(Listing());
+        services.GetRequiredService<SniperRareCostTable>().Refresh();
+        var listing = Listing();
+        sniper.TestNewAuction(listing);
+
+        var candidate = await observed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        candidate.Auction.Should().BeSameAs(listing, "the auction tested before the cost snapshot must be skipped");
+        candidate.Finder.Should().Be(LowPricedAuction.FinderType.AI);
+        logger.Message.Should().StartWith("AI flag TERMINATOR");
+        published.Should().HaveCount(shouldPublish ? 1 : 0);
+    }
+
+    [Test]
+    public async Task PublishingOffStillLoadsAndTrainsTheModel()
+    {
+        var model = new RecordingModel(trains: true);
+        using var services = FinderServices("false", model);
+        var finder = services.GetRequiredService<IAiFinder>();
+
+        finder.Start(_ => { });
+        await finder.AddSale(Sale("TERMINATOR"));
+
+        finder.Active.Should().BeTrue();
+        model.Calls.Should().Equal("load", "train TERMINATOR");
+    }
+
+    [Test]
+    public async Task PublishingOffStillServesEstimatesOnceCostsAreReady()
+    {
+        using var services = FinderServices("false");
+        var finder = services.GetRequiredService<IAiFinder>();
+        var controller = new AuctionController(NullLogger<AuctionController>.Instance, services.GetRequiredService<SniperService>(), null, finder);
+        var listing = Listing();
+
+        (await finder.Estimate(listing)).Should().BeNull();
+        services.GetRequiredService<SniperRareCostTable>().Refresh();
+        var result = await controller.GetEstimateFromAuction(listing);
+
+        var estimate = result.Result.Should().BeOfType<OkObjectResult>().Subject.Value;
+        JObject.FromObject(estimate!)["Estimated"]!.Value<double>().Should().Be(440_000_000);
+    }
+
+    private static ServiceProvider FinderServices(string? publish, RecordingModel? model = null, FlipLogger? logger = null)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["AI_FINDER:PUBLISH"] = publish, ["AI_FINDER:RARE_COST_CAP"] = "true"
+        }).Build();
+        var sniper = new SniperService(null, null, NullLogger<SniperService>.Instance, null);
+        return new ServiceCollection().AddLogging().AddSingleton(sniper)
+            .AddSingleton<ILogger<AiFlipFinder>>(logger ?? new FlipLogger())
+            .AddAiFinder(config, trains: true)
+            .AddSingleton(_ => new SniperRareCostTable(sniper, NullLogger<SniperRareCostTable>.Instance, TimeSpan.Zero, TimeSpan.Zero,
+                _ => new() { ["rune/RUNE_FIRE=1"] = 100_000 }))
+            .AddSingleton<ISelfLearningFlipFinderService>(model ?? new RecordingModel(trains: true))
+            .BuildServiceProvider();
+    }
+
+    private static ApiSaveAuction Listing() => new()
+    {
+        Tag = "TERMINATOR", Tier = Tier.MYTHIC, Count = 1, Bin = true, StartingBid = 300_000_000,
+        Uuid = Guid.NewGuid().ToString("N"), FlatenedNBT = [], Enchantments = []
+    };
+
+    private sealed class FlipLogger : ILogger<AiFlipFinder>
+    {
+        public string? Message { get; private set; }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel level, EventId id, TState state, Exception? error, Func<TState, Exception?, string> format)
+            => Message = format(state, error);
+    }
+
+    [TestCase("PUBLISH", "maybe")]
     [TestCase("TARGET_SHARE", "5")]
     [TestCase("HAIRCUT", "abc")]
     [TestCase("MAX_CONCURRENT_FITS", "99999999999999999999")]
@@ -325,9 +418,10 @@ public class AiFinderAdaptersTests
 
         public Coflnet.Sky.AIFinder.Model.SharedContext? Context => null;
         public Task ShareContextAsync(string? mayor) => Task.CompletedTask;
-        public void StartLoading(Func<bool>? pause = null, Action<TimeSpan>? loaded = null) { }
+        public void StartLoading(Func<bool>? pause = null, Action<TimeSpan>? loaded = null) => Calls.Add("load");
         public Task TrainBatchAsync(IEnumerable<AiFlipSample> flips, CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<SelfLearningFlipEstimate?> EstimateAsync(AiFlipSample flip, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public Task<SelfLearningFlipEstimate?> EstimateAsync(AiFlipSample flip, CancellationToken cancellationToken = default)
+            => Task.FromResult<SelfLearningFlipEstimate?>(new(440_000_000, true, 500, new HeldOutQuality(100, .05, .1, .85, .9, .95, 1), DateTime.UnixEpoch));
         public IReadOnlyDictionary<string, SelfLearningFlipFinderService.ModelStats> GetModelStats() => throw new NotSupportedException();
         public Task PersistModelAsync(string? tag = null) => throw new NotSupportedException();
     }
