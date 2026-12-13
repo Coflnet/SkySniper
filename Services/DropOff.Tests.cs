@@ -101,7 +101,9 @@ public class DropOffTests
             sniperService.UpdateMedian(item.Value, ("HYPERION", sniperService.GetBreakdownKey(item.Key, "HYPERION")));
         }
         var price = sniperService.Lookups["HYPERION"].Lookup.First().Value.Price;
-        price.Should().Be(1029_293_224L, "Trend anylsis shows a downward trend, compared to long time its the smallest");
+        // the simulated day lies before the mock references, so the full 80 reference bucket looks like "all from today";
+        // that is no fire sale, so the 25th percentile rule (which pinned 1029_293_224) does not apply
+        price.Should().Be(1042_265_792L, "Trend anylsis shows a downward trend, compared to long time its the smallest");
     }
     [Test]
     public void LowResellPullsdown()
@@ -185,7 +187,8 @@ public class DropOffTests
     {
         AddLookupAndUpdateMeidans("HermitCrab.json", "PET_HERMIT_CRAB", new DateTime(2025, 1, 5));
         var price = sniperService.Lookups["PET_HERMIT_CRAB"].Lookup.First(l => l.Key.Modifiers.Count == 1 && l.Key.Tier == Tier.LEGENDARY).Value;
-        price.Price.Should().Be(42_000_000, "Level 100 should not be limited by craft cost");
+        // the full 80 reference bucket (mock days lie after the simulated day) is no fire sale, so no 25th percentile (was 42m)
+        price.Price.Should().Be(54_000_000, "Level 100 should not be limited by craft cost");
     }
     [Test]
     public void PerfectGem()

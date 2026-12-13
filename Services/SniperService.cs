@@ -1969,6 +1969,26 @@ ORDER BY l.`AuctionId`  DESC;
             while (bucket.ReferenceCount > SizeToKeep && bucket.TryDequeueReference(out _)) { }
         }
 
+        /// <summary>
+        /// True for a new, still thin bucket whose every sale happened today (e.g. a fire sale item that is still dropping).
+        /// A full bucket (<see cref="SizeToKeep"/> references) that only holds sales from today had its older history
+        /// trimmed by <see cref="CapBucketSize"/>: that is a high volume item, not a new one.
+        /// Checks the raw references (before anti market manipulation), since deduplication shrinks every bucket.
+        /// Trade-off: a real fire sale that passes <see cref="SizeToKeep"/> sales on its first day falls back to the normal median.
+        /// </summary>
+        internal static bool IsFireSaleBucket(ReferenceAuctions bucket, short today)
+        {
+            var references = bucket.ReferenceSnapshot();
+            if (references.Length == 0 || references.Length >= SizeToKeep)
+                return false;
+            foreach (var reference in references)
+            {
+                if (reference.Day < today)
+                    return false;
+            }
+            return true;
+        }
+
         private static readonly Counter cancelledRemoved = Metrics.CreateCounter("sky_sniper_cancelled_removed", "Number of lowest bins removed because the auction was cancelled");
 
         /// <summary>
@@ -2166,9 +2186,9 @@ ORDER BY l.`AuctionId`  DESC;
                 _ => GetMedian(deduplicated.Take(29).ToList(), cleanPriceLookup)
             };
             var today = GetDay();
-            if (deduplicated.All(d => d.Day >= today))
+            if (IsFireSaleBucket(bucket, today))
             {
-                // all prices are from today, use 25th percentile instead
+                // new item (e.g. fire sale) whose prices are all from today, use 25th percentile instead
                 longSpanPrice = deduplicated.OrderBy(d => d.Price).Take((int)Math.Max(deduplicated.Count() * 0.25, 1)).Max(d => d.Price);
             }
             var uncappedMedian = Math.Min(shortTermPrice, longSpanPrice);
