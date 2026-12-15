@@ -3288,6 +3288,7 @@ ORDER BY l.`AuctionId`  DESC;
                     stackCost *= 2; // allow higher limit for low cost items
                 }
                 stackCost += 750_000; // lazyness factor
+                stackCost += KeptReforgeValue(key) * 1.1; // the craft cost is for the unreforged item
                 if (stackCost < medianPrice)
                 {
                     logger.LogDebug($"Capped {tag} at {stackCost} {stackSize} craft cost {craftCost} {key}");
@@ -3354,6 +3355,21 @@ ORDER BY l.`AuctionId`  DESC;
                     return (long)targetPrice;
                 return medianPrice;
             }
+        }
+
+        /// <summary>
+        /// Value of the reforge the key kept (stone price plus apply cost). A key without enchants and modifiers can
+        /// still hold a valued reforge; a reforge that was dropped from the key (too cheap) is not counted.
+        /// </summary>
+        private static long KeptReforgeValue(KeyWithValueBreakdown key)
+        {
+            var reforge = key.Key.Reforge;
+            if (reforge is ItemReferences.Reforge.None or ItemReferences.Reforge.Any || key.ValueBreakdown == null)
+                return 0;
+            foreach (var part in key.ValueBreakdown)
+                if (part.Reforge == reforge && part.Value > 0)
+                    return part.Value;
+            return 0;
         }
 
         internal long GetCleanItemPrice(string tag, KeyWithValueBreakdown key, PriceLookup lookup, bool force = false)
@@ -4828,18 +4844,7 @@ ORDER BY l.`AuctionId`  DESC;
         {
             bool includeReforge = Constants.RelevantReforges.Contains(reforge);
             if (includeReforge)
-            {
-                if (ReforgeValueLookup.TryGetValue(reforge, out var value))
-                {
-                    combined = combined.Append(value.Item1);
-                    return includeReforge;
-                }
-                long reforgeValue = GetReforgeValue(reforge);
-                var element = new RankElem(reforge, reforgeValue);
-                combined = combined.Append(element);
-                if (reforgeValue > 0)
-                    ReforgeValueLookup[reforge] = (element, DateTime.UtcNow);
-            }
+                combined = combined.Append(GetReforgeRankElem(reforge));
 
             return includeReforge;
         }
@@ -4853,20 +4858,26 @@ ORDER BY l.`AuctionId`  DESC;
         {
             bool includeReforge = Constants.RelevantReforges.Contains(reforge);
             if (includeReforge)
-            {
-                if (ReforgeValueLookup.TryGetValue(reforge, out var value))
-                {
-                    combined.Add(value.Item1);
-                    return includeReforge;
-                }
-                long reforgeValue = GetReforgeValue(reforge);
-                var element = new RankElem(reforge, reforgeValue);
-                combined.Add(element);
-                if (reforgeValue > 0)
-                    ReforgeValueLookup[reforge] = (element, DateTime.UtcNow);
-            }
+                combined.Add(GetReforgeRankElem(reforge));
 
             return includeReforge;
+        }
+
+        /// <summary>
+        /// The reforge's value element (stone price + apply cost), cached for 30 minutes. Reforges without a stone
+        /// are cached right away. While a stone has no price yet (e.g. right after startup, before the bazaar consumer
+        /// priced it) the value holds only the apply cost and is not cached, so it is recomputed until the stone is
+        /// priced instead of capping reforge buckets near clean.
+        /// </summary>
+        private RankElem GetReforgeRankElem(ItemReferences.Reforge reforge)
+        {
+            if (ReforgeValueLookup.TryGetValue(reforge, out var cached))
+                return cached.Item1;
+            var (value, stonePriced) = ReforgeValueWithStone(reforge);
+            var element = new RankElem(reforge, value);
+            if (value > 0 && stonePriced)
+                ReforgeValueLookup[reforge] = (element, DateTime.UtcNow);
+            return element;
         }
 
         internal IEnumerable<RankElem> ComparisonValue(IEnumerable<Enchant> enchants, IList<KeyValuePair<string, string>> modifiers, string tag, Dictionary<string, string> flatNbt)
@@ -5107,12 +5118,14 @@ ORDER BY l.`AuctionId`  DESC;
         internal long? ExactReforgeValue(ItemReferences.Reforge reforge)
             => GetPriceForItem(mapper.GetReforgeCost(reforge).Item1) > 0 ? GetReforgeValue(reforge) : null;
 
-        internal long GetReforgeValue(ItemReferences.Reforge reforge)
+        internal long GetReforgeValue(ItemReferences.Reforge reforge) => ReforgeValueWithStone(reforge).value;
+
+        /// <summary>Stone price plus apply cost, and whether the stone (if the reforge needs one) has a price</summary>
+        private (long value, bool stonePriced) ReforgeValueWithStone(ItemReferences.Reforge reforge)
         {
-            var reforgeCost = mapper.GetReforgeCost(reforge);
-            var itemCost = GetPriceForItem(reforgeCost.Item1);
-            var reforgeValue = itemCost + reforgeCost.Item2;
-            return reforgeValue;
+            var (stoneTag, applyCost) = mapper.GetReforgeCost(reforge);
+            var stonePrice = GetPriceForItem(stoneTag);
+            return (stonePrice + applyCost, stonePrice > 0 || string.IsNullOrEmpty(stoneTag));
         }
 
         private List<Models.Enchant> RemoveNoEffectEnchants(SaveAuction auction, List<Models.Enchant> ench)
