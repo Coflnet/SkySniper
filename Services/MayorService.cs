@@ -77,8 +77,21 @@ public class MayorService : BackgroundService, IMayorService
             int year = ElectionYear(DateTime.UtcNow);
             await LoadMayorForYear(year);
             await LoadMayorForYear(year - 1);
-            await Task.Delay(TimeSpan.FromHours(1), stoppingToken);
+            await Task.Delay(RefreshDelay(DateTime.UtcNow), stoppingToken);
         }
+    }
+
+    private const double ElectionOffset = 0.2365635;
+
+    // sky-mayor GET /electionPeriod/range, years 530 and 531 (2026-12-11 and 2026-12-16):
+    // winners change 124 hours apart. Wake just past the boundary even when the hourly timer would skip it.
+    internal TimeSpan RefreshDelay(DateTime now)
+    {
+        var winner = GetMayor(now);
+        if (string.IsNullOrWhiteSpace(winner) || winner.Trim().Equals("Unknown", StringComparison.OrdinalIgnoreCase))
+            return TimeSpan.FromMinutes(1);
+        var hoursLeft = (ElectionYear(now) + 1 + ElectionOffset - Constants.SkyblockYear(now)) * 124;
+        return hoursLeft >= 1 ? TimeSpan.FromHours(1) : TimeSpan.FromHours(hoursLeft) + TimeSpan.FromSeconds(1);
     }
 
     /// <summary>
@@ -87,7 +100,7 @@ public class MayorService : BackgroundService, IMayorService
     /// </summary>
     public static int ElectionYear(DateTime time)
     {
-        return (int)(Constants.SkyblockYear(time) - 0.2365635);
+        return (int)(Constants.SkyblockYear(time) - ElectionOffset);
     }
 
     private async Task LoadMayorForYear(int year)
