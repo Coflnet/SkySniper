@@ -421,6 +421,7 @@ namespace Coflnet.Sky.Sniper.Services
             }) {IsEstimate=true}},
             { "honey_pot_uses", m => new ("honey_pot_uses", m.Modifier.Value, 1_000_000) {IsEstimate=true}},
             { "chimera_found", m => new ("chimera_found", m.Modifier.Value, int.Parse(m.Modifier.Value) * 10_000_000) {IsEstimate=true}},
+            // for past years only a lower estimate that the year's own sales may lift, see IsPastYearCake
             { "new_years_cake", m => new (m.Modifier, int.Parse(m.Modifier.Value) switch
                 {
                     < 20 => 20_000_000,
@@ -2245,7 +2246,7 @@ ORDER BY l.`AuctionId`  DESC;
                         limitedPrice = Math.Max(limitedPrice, tierval);
                 }
                 limitedPrice = CapAtCraftCostOrReferences(keyCombo.tag, keyCombo.key, limitedPrice, bucket.Price,
-                    monthSpan.Count >= 4 ? monthSpan : deduplicated, out var raisedAboveCraftCost);
+                    CraftCapReferences(deduplicated, monthSpan), out var raisedAboveCraftCost);
                 var craftCostCap = limitedPrice;
                 if (limitedPrice == 0 || IsLevel100CleanPet(keyCombo.key))
                 {
@@ -3162,32 +3163,197 @@ ORDER BY l.`AuctionId`  DESC;
         private const int PetExperienceSafetyMarginPercent = 5;
 
         /// <summary>
-        /// Caps <paramref name="price"/> at the craft cost. When the key holds a component that can not be bought, or
-        /// is a pet in one of the lowest experience groups, the component sum is only a lower estimate. If the
-        /// bucket's own references show that (their lower quartile is at least
+        /// A clean key capped at its recipe's stack craft cost needs at least this many references from the last
+        /// <see cref="DeepMarketDays"/> days with a known buyer, after the anti manipulation filter (which keeps one
+        /// sale per seller and per buyer), before its sales can disprove the craft cost.
+        /// </summary>
+        private const int MinDeepMarketReferences = 15;
+        private const int DeepMarketDays = 7;
+
+        /// <summary>
+        /// The sales of a deep market lift the stack craft cost cap by at most this factor, so a market that was
+        /// pushed up anyway can not lift the cap without bound.
+        /// </summary>
+        private const int MaxDeepMarketRaiseFactor = 2;
+
+        /// <summary>
+        /// Why the craft cost cap of a key may be only a lower estimate that the bucket's own sales can lift.
+        /// </summary>
+        internal enum CraftCapRaise
+        {
+            None,
+            NonCraftableComponent,
+            LowExperiencePet,
+            DeepCleanMarket,
+            PastYearCake
+        }
+
+        /// <summary>
+        /// Caps <paramref name="price"/> at the craft cost. When the key holds a component that can not be bought or
+        /// is a pet in one of the lowest experience groups, the craft cost is only a lower estimate: if the bucket's
+        /// own <paramref name="references"/> show that (their lower quartile is at least
         /// <see cref="MinLowerQuartileToCraftCost"/> times the craft cost), the cap is that lower quartile instead,
-        /// never above <paramref name="price"/>. When the bucket qualifies only through pet experience, or through
-        /// both, the cap is the lower quartile reduced by <see cref="PetExperienceSafetyMarginPercent"/> percent; the threshold is
-        /// always tested against the unreduced quartile. <paramref name="raisedAboveCraftCost"/> tells the caller
+        /// reduced by <see cref="PetExperienceSafetyMarginPercent"/> percent for such pets. A clean key capped at its
+        /// stack craft cost is raised the same way by a deep and recent market, see <see cref="DeepMarketReferenceCap"/>,
+        /// and a New Year Cake of a past year by its recent sales, see <see cref="PastYearCakeReferenceCap"/>.
+        /// The result never exceeds <paramref name="price"/>. <paramref name="raisedAboveCraftCost"/> tells the caller
         /// that the result is still a cap, so no later step may lift the price above it.
-        /// Without enchant book prices from the bazaar the craft cost is used unchanged.
+        /// Until the bazaar holds <see cref="MinEnchantBookPrices"/> enchant book prices the craft cost is used
+        /// unchanged; that also delays the deep market raise after a restart.
         /// </summary>
         internal long CapAtCraftCostOrReferences(string tag, KeyWithValueBreakdown key, long price, long currentPrice,
             List<ReferencePrice> references, out bool raisedAboveCraftCost)
         {
             var capped = CapAtCraftCost(tag, price, key, currentPrice);
             raisedAboveCraftCost = false;
-            if (capped >= price || !enchantBookPricesLoaded)
+            if (capped >= price)
                 return capped;
-            var lowExpPet = HasLowPetExperience(tag, key);
-            if (!lowExpPet && !HasNonCraftableComponent(key))
-                return capped;
+            var referenceCap = ReferenceCap(GetCraftCapRaise(tag, key), capped, price, references);
+            raisedAboveCraftCost = referenceCap > 0;
+            return raisedAboveCraftCost ? referenceCap : capped;
+        }
+
+        /// <summary>
+        /// The cap that replaces the craft cost cap <paramref name="capped"/> of <paramref name="price"/>, or 0 when
+        /// the craft cost cap stays.
+        /// </summary>
+        private long ReferenceCap(CraftCapRaise raise, long capped, long price, List<ReferencePrice> references)
+        {
+            if (raise == CraftCapRaise.None || capped >= price)
+                return 0;
+            var referenceCap = raise switch
+            {
+                CraftCapRaise.DeepCleanMarket => DeepMarketReferenceCap(references, capped, GetDay()),
+                CraftCapRaise.PastYearCake => PastYearCakeReferenceCap(references, capped, GetDay()),
+                _ => ComponentReferenceCap(raise, references, capped)
+            };
+            return referenceCap > 0 ? Math.Min(price, referenceCap) : 0;
+        }
+
+        /// <summary>
+        /// A past year cake needs sales from at least this many sellers in the last
+        /// <see cref="PastYearCakeDays"/> days with a known buyer before they can lift the fixed year value.
+        /// </summary>
+        private const int MinPastYearCakeSellers = 6;
+        private const int PastYearCakeDays = 30;
+
+        /// <summary>
+        /// The cap for a cake of a past year (see <see cref="IsPastYearCake"/>) whose fixed year value
+        /// <paramref name="capped"/> is disproven by its sales, or 0. Old years sell rarely, so only sales from the
+        /// last <see cref="PastYearCakeDays"/> days with a known buyer count, from at least
+        /// <see cref="MinPastYearCakeSellers"/> sellers; a few alts selling to each other or to unknown buyers can
+        /// not lift the cap. Their lower quartile must be at least <see cref="MinLowerQuartileToCraftCost"/> times
+        /// the fixed year value and is the cap.
+        /// </summary>
+        internal static long PastYearCakeReferenceCap(List<ReferencePrice> references, long capped, short today)
+        {
+            var recent = RecentBoughtReferences(references, today - PastYearCakeDays);
+            if (DistinctSellers(recent) < MinPastYearCakeSellers)
+                return 0;
+            var lowerQuartile = ReferencePercentile(recent, NonCraftableReferencePercentile);
+            return lowerQuartile < capped * MinLowerQuartileToCraftCost ? 0 : lowerQuartile;
+        }
+
+        private static List<ReferencePrice> RecentBoughtReferences(List<ReferencePrice> references, int firstDay)
+        {
+            var recent = new List<ReferencePrice>();
+            foreach (var reference in references)
+                if (reference.Day >= firstDay && reference.Buyer != 0)
+                    recent.Add(reference);
+            return recent;
+        }
+
+        private static int DistinctSellers(List<ReferencePrice> references)
+        {
+            var sellers = new HashSet<short>();
+            foreach (var reference in references)
+                sellers.Add(reference.Seller);
+            return sellers.Count;
+        }
+
+        internal CraftCapRaise GetCraftCapRaise(string tag, KeyWithValueBreakdown key)
+        {
+            if (!enchantBookPricesLoaded)
+                return CraftCapRaise.None;
+            if (HasLowPetExperience(tag, key))
+                return CraftCapRaise.LowExperiencePet;
+            if (HasNonCraftableComponent(key))
+                return CraftCapRaise.NonCraftableComponent;
+            if (IsPastYearCake(key, CurrentSkyblockYear()))
+                return CraftCapRaise.PastYearCake;
+            return IsCappedAtStackCraftCost(tag, key) ? CraftCapRaise.DeepCleanMarket : CraftCapRaise.None;
+        }
+
+        /// <summary>
+        /// True for the keys that <see cref="CapAtCraftCost"/> caps at the recipe's stack craft cost: no enchants, no
+        /// modifiers, not a bazaar stack, an item without several rarities and a known craft cost. A clean reforged
+        /// key is included: its cap is the stack craft cost plus the kept reforge's value, so the 2x bound of the
+        /// raise is measured against that. Keys of items with several rarities are capped at their clean price plus
+        /// modifiers instead, which the deep market raise must not lift.
+        /// </summary>
+        private bool IsCappedAtStackCraftCost(string tag, KeyWithValueBreakdown key)
+        {
+            if (key.Key.Enchants.Count != 0 || key.Key.Modifiers.Count != 0 || key.Key.Count == 0)
+                return false;
+            if (!Lookups.TryGetValue(tag, out var lookup) || lookup.HasMultipleRarities)
+                return false;
+            return (craftCostService?.TryGetCost(tag, out double craftCost) ?? false) && craftCost > 0;
+        }
+
+        private static long ComponentReferenceCap(CraftCapRaise raise, List<ReferencePrice> references, long capped)
+        {
             var lowerQuartile = ReferencePercentile(references, NonCraftableReferencePercentile);
             if (lowerQuartile < capped * MinLowerQuartileToCraftCost)
-                return capped;
-            raisedAboveCraftCost = true;
-            var referenceCap = lowExpPet ? lowerQuartile * (100 - PetExperienceSafetyMarginPercent) / 100 : lowerQuartile;
-            return Math.Min(price, referenceCap);
+                return 0;
+            if (raise == CraftCapRaise.LowExperiencePet)
+                return lowerQuartile * (100 - PetExperienceSafetyMarginPercent) / 100;
+            return lowerQuartile;
+        }
+
+        /// <summary>
+        /// The cap for a clean key whose stack craft cost <paramref name="capped"/> is disproven by a deep market, or
+        /// 0. Only <paramref name="references"/> from the last <see cref="DeepMarketDays"/> days before
+        /// <paramref name="today"/> with a known buyer count; at least <see cref="MinDeepMarketReferences"/> are
+        /// needed, and their lower quartile must be at least <see cref="MinLowerQuartileToCraftCost"/> times the
+        /// craft cost. The cap is that lower quartile, at most <see cref="MaxDeepMarketRaiseFactor"/> times the
+        /// craft cost. The references come from the anti manipulation filter, so each is a sale between a different
+        /// seller and buyer. The recipe misses what it does not price (for example the forge time and unlock
+        /// requirements of forged mining items, which sold for 1.4 to 2 times their craft cost dozens of times a day).
+        /// </summary>
+        internal static long DeepMarketReferenceCap(List<ReferencePrice> references, long capped, short today)
+        {
+            var prices = RecentBoughtPrices(references, today);
+            if (prices.Count < MinDeepMarketReferences)
+                return 0;
+            prices.Sort();
+            var lowerQuartile = prices[(prices.Count - 1) * NonCraftableReferencePercentile / 100];
+            if (lowerQuartile < capped * MinLowerQuartileToCraftCost)
+                return 0;
+            return Math.Min(lowerQuartile, capped * MaxDeepMarketRaiseFactor);
+        }
+
+        private static List<long> RecentBoughtPrices(List<ReferencePrice> references, short today)
+        {
+            var prices = new List<long>();
+            foreach (var reference in references)
+                if (reference.Day > today - DeepMarketDays && reference.Buyer != 0)
+                    prices.Add(reference.Price);
+            return prices;
+        }
+
+        /// <summary>
+        /// The references <see cref="UpdateMedian"/> hands to the craft cost cap: those left after the anti
+        /// manipulation filter, limited to the last 30 days when at least four are that recent.
+        /// </summary>
+        private static List<ReferencePrice> CraftCapReferences(List<ReferencePrice> deduplicated, List<ReferencePrice> monthSpan)
+            => monthSpan.Count >= 4 ? monthSpan : deduplicated;
+
+        private List<ReferencePrice> CraftCapReferences(ReferenceAuctions bucket)
+        {
+            var deduplicated = ApplyAntiMarketManipulation(bucket);
+            DropUnderlistings(deduplicated);
+            var monthStart = GetDay() - 30;
+            return CraftCapReferences(deduplicated, deduplicated.Where(d => d.Day >= monthStart).ToList());
         }
 
         /// <summary>
@@ -3216,6 +3382,26 @@ ORDER BY l.`AuctionId`  DESC;
                     return modifiers[i].Value;
             return null;
         }
+
+        /// <summary>
+        /// True for a New Year Cake from a year before <paramref name="currentYear"/>. A cake is only handed out at
+        /// the New Year celebration that starts its year, so past years can not be obtained anymore (confirmed by the
+        /// user, 2026-12-16; prod data agrees: the first year 531 cakes sold on 2026-12-15, right after
+        /// <see cref="Constants.SkyblockYear"/> reached 531.0 at 05:55 UTC). The fixed year values in
+        /// <see cref="Converters"/> are then only a lower estimate, and the year bucket's own recent sales may lift
+        /// the cap, see <see cref="PastYearCakeReferenceCap"/>. Each year has its own bucket, the year is
+        /// part of the key and never dropped (<see cref="NeverDrop"/>).
+        /// </summary>
+        internal static bool IsPastYearCake(KeyWithValueBreakdown key, int currentYear)
+        {
+            var year = ModifierValue(key.Key.Modifiers, "new_years_cake");
+            return year != null && int.TryParse(year, out var cakeYear) && cakeYear < currentYear;
+        }
+
+        /// <summary>
+        /// The SkyBlock year that started last, which is also the year of the newest New Year Cake.
+        /// </summary>
+        private static int CurrentSkyblockYear() => (int)Constants.SkyblockYear(DateTime.UtcNow);
 
         /// <summary>
         /// True when the key holds a component that can not be bought and applied to a clean item: an enchant that
@@ -7051,12 +7237,17 @@ ORDER BY l.`AuctionId`  DESC;
                 var reduced = CapAtCraftCost(groupTag.tag, percentile, breakdown, 0);
                 if (reduced > 0)
                 {
+                    var referenceCap = SnipeReferenceCap(groupTag.tag, bucket, breakdown, percentile, reduced);
                     if (percentile != reduced)
                         if (lowestLbin > 10_000_000_000 && higherValueLowerBin > 10_000_000_000)
                             reduced = reduced * 80 / 100; // 80% for no higher lbin
                         else
                             reduced = reduced * 21 / 20; // 5% extra for snipe
-                    percentile = Math.Min(reduced, percentile);
+                    // with a reference cap the 80% "no higher lbin" cut only lowers the craft-cost side; the target
+                    // still can't exceed percentile, which already carries the no-higher-lbin minimum
+                    percentile = LowVolumeCraftCostTarget(percentile, reduced, referenceCap);
+                    if (referenceCap > 0)
+                        props["referenceCap"] = referenceCap.ToString();
                     if (Activity.Current is { IsAllDataRequested: true })
                         Activity.Current.Log($"Reduced to craft cost {reduced}");
                     props["craftCost"] = reduced.ToString();
@@ -7305,11 +7496,50 @@ ORDER BY l.`AuctionId`  DESC;
             return store;
         }
 
+        /// <summary>
+        /// The cap that replaces the craft cost cap <paramref name="capped"/> of a snipe target
+        /// <paramref name="price"/>, derived from the bucket's own references the same way <see cref="UpdateMedian"/>
+        /// raises the median, or 0 when the craft cost cap stays. The references are only built for a key whose
+        /// craft cost cap can be raised. (They are not cached on the bucket: that would need invalidation on every
+        /// reference change, and only clean, pet and non-craftable keys capped below their price get here.)
+        /// </summary>
+        private long SnipeReferenceCap(string tag, ReferenceAuctions bucket, KeyWithValueBreakdown breakdown, long price, long capped)
+        {
+            if (capped >= price)
+                return 0;
+            var raise = GetCraftCapRaise(tag, breakdown);
+            if (raise == CraftCapRaise.None)
+                return 0;
+            return ReferenceCap(raise, capped, price, CraftCapReferences(bucket));
+        }
+
+        /// <summary>
+        /// The snipe target after the craft cost cap <paramref name="craftCap"/> (with the extra a high volume item
+        /// gets) or, when larger, after the cap from the bucket's own references. The reference cap only replaces
+        /// the craft cost cap, so it never lowers the target below the craft cost one.
+        /// </summary>
+        internal static long HighVolumeCraftCostTarget(long percentile, long craftCap, long referenceCap)
+        {
+            var craftCostTarget = Math.Min(percentile, craftCap * 12 / 11) + 500_000; // 500k extra since this is high volume
+            return Math.Max(craftCostTarget, Math.Min(percentile, referenceCap));
+        }
+
+        /// <summary>
+        /// The low volume counterpart of <see cref="HighVolumeCraftCostTarget"/>: <paramref name="reducedCraftCap"/>
+        /// is the craft cost cap with its snipe adjustment applied.
+        /// </summary>
+        internal static long LowVolumeCraftCostTarget(long percentile, long reducedCraftCap, long referenceCap)
+            => Math.Max(Math.Min(reducedCraftCap, percentile), Math.Min(percentile, referenceCap));
+
         private void CapHighValue((string tag, long costSubstract) groupTag, ReferenceAuctions bucket, AuctionKey key, KeyWithValueBreakdown breakdown, long higherValueLowerBin, ref long targetPrice, ref long percentile, Dictionary<string, string> props)
         {
             long capped = 0;
+            long referenceCap = 0;
             if ((craftCostService?.TryGetCost(groupTag.tag, out var craftCost) ?? false) || key.Modifiers.Count > 0 || key.Enchants.Count > 0)
+            {
                 capped = CapAtCraftCost(groupTag.tag, higherValueLowerBin, breakdown, 0);
+                referenceCap = SnipeReferenceCap(groupTag.tag, bucket, breakdown, higherValueLowerBin, capped);
+            }
             else
             {
                 var nonCraftCap = Math.Min(higherValueLowerBin * 99 / 100, bucket.Price * 5 / 4 + 1_000_000);
@@ -7326,11 +7556,13 @@ ORDER BY l.`AuctionId`  DESC;
             }
             if (capped > 0)
             {
-                percentile = Math.Min(percentile, capped * 12 / 11) + 500_000; // 500k extra since this is high volume
+                percentile = HighVolumeCraftCostTarget(percentile, capped, referenceCap);
                 if (Activity.Current is { IsAllDataRequested: true })
                     Activity.Current.Log($"Capped at craft cost {capped}");
                 props["breakdown"] = JsonConvert.SerializeObject(breakdown.ValueBreakdown);
                 props["craftCost"] = capped.ToString();
+                if (referenceCap > 0)
+                    props["referenceCap"] = referenceCap.ToString();
             }
             else
                 props["nocapped"] = capped.ToString();

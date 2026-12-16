@@ -1,0 +1,611 @@
+{
+ "day": 1907,
+ "laterSalePrice": 45500000,
+ "craftCosts": {
+  "TITANIUM_RELIC": 26636066.7898934
+ },
+ "cleanPricePerTier": {
+  "LEGENDARY": 39250000,
+  "MYTHIC": 40000000
+ },
+ "bazaar": {},
+ "auction": {
+  "tag": "TITANIUM_RELIC",
+  "itemName": "Titanium Relic",
+  "tier": "LEGENDARY",
+  "reforge": "None",
+  "category": "UNKNOWN",
+  "bin": true,
+  "count": 1,
+  "startingBid": 42000000,
+  "highestBidAmount": 0,
+  "start": "2026-12-15T20:20:10",
+  "end": "2026-12-15T20:21:19",
+  "itemCreatedAt": "2026-11-06T15:08:26",
+  "anvilUses": 0,
+  "enchantments": [],
+  "flatNbt": {}
+ },
+ "lookup": {
+  " Any  LEGENDARY 1": {
+   "references": [
+    {
+     "auctionId": 1,
+     "price": 54600000,
+     "day": 1905,
+     "seller": -31906,
+     "buyer": -9210,
+     "sellTime": 14
+    },
+    {
+     "auctionId": 2,
+     "price": 53740000,
+     "day": 1905,
+     "seller": 26401,
+     "buyer": -31669,
+     "sellTime": 11
+    },
+    {
+     "auctionId": 3,
+     "price": 53740000,
+     "day": 1905,
+     "seller": 26401,
+     "buyer": 28421,
+     "sellTime": 0
+    },
+    {
+     "auctionId": 4,
+     "price": 51999999,
+     "day": 1905,
+     "seller": 4643,
+     "buyer": -22341,
+     "sellTime": 3
+    },
+    {
+     "auctionId": 5,
+     "price": 33942247,
+     "day": 1905,
+     "seller": -26651,
+     "buyer": -1789,
+     "sellTime": 0
+    },
+    {
+     "auctionId": 6,
+     "price": 36205063,
+     "day": 1905,
+     "seller": -26651,
+     "buyer": 32438,
+     "sellTime": 0
+    },
+    {
+     "auctionId": 7,
+     "price": 49999998,
+     "day": 1905,
+     "seller": 16481,
+     "buyer": -133,
+     "sellTime": 3
+    },
+    {
+     "auctionId": 8,
+     "price": 41999999,
+     "day": 1905,
+     "seller": -5098,
+     "buyer": -9015,
+     "sellTime": 0
+    },
+    {
+     "auctionId": 9,
+     "price": 41999999,
+     "day": 1905,
+     "seller": -5098,
+     "buyer": -1687,
+     "sellTime": 0
+    },
+    {
+     "auctionId": 10,
+     "price": 41999999,
+     "day": 1905,
+     "seller": -5098,
+     "buyer": -36,
+     "sellTime": 3
+    },
+    {
+     "auctionId": 11,
+     "price": 49999999,
+     "day": 1905,
+     "seller": -20904,
+     "buyer": 7649,
+     "sellTime": 49
+    },
+    {
+     "auctionId": 12,
+     "price": 42000000,
+     "day": 1905,
+     "seller": -5483,
+     "buyer": 32438,
+     "sellTime": 38
+    },
+    {
+     "auctionId": 13,
+     "price": 52000000,
+     "day": 1905,
+     "seller": 32438,
+     "buyer": 20299,
+     "sellTime": 7
+    },
+    {
+     "auctionId": 14,
+     "price": 40000000,
+     "day": 1905,
+     "seller": -2500,
+     "buyer": 11988,
+     "sellTime": 0
+    },
+    {
+     "auctionId": 15,
+     "price": 52100000,
+     "day": 1905,
+     "seller": 11988,
+     "buyer": -30669,
+     "sellTime": 15
+    },
+    {
+     "auctionId": 16,
+     "price": 52500000,
+     "day": 1905,
+     "seller": 32438,
+     "buyer": 28997,
+     "sellTime": 141
+    },
+    {
+     "auctionId": 17,
+     "price": 52500000,
+     "day": 1905,
+     "seller": 17053,
+     "buyer": -23642,
+     "sellTime": 2
+    },
+    {
+     "auctionId": 18,
+     "price": 51999998,
+     "day": 1905,
+     "seller": -25420,
+     "buyer": -21762,
+     "sellTime": 15
+    },
+    {
+     "auctionId": 19,
+     "price": 51999999,
+     "day": 1905,
+     "seller": 17053,
+     "buyer": -32311,
+     "sellTime": 51
+    },
+    {
+     "auctionId": 20,
+     "price": 51999998,
+     "day": 1905,
+     "seller": 17053,
+     "buyer": -19768,
+     "sellTime": 20
+    },
+    {
+     "auctionId": 21,
+     "price": 50000000,
+     "day": 1905,
+     "seller": -19768,
+     "buyer": -12324,
+     "sellTime": 14
+    },
+    {
+     "auctionId": 22,
+     "price": 52000000,
+     "day": 1905,
+     "seller": -4279,
+     "buyer": -24714,
+     "sellTime": 111
+    },
+    {
+     "auctionId": 23,
+     "price": 52237499,
+     "day": 1905,
+     "seller": 21202,
+     "buyer": 29184,
+     "sellTime": 7
+    },
+    {
+     "auctionId": 24,
+     "price": 52500000,
+     "day": 1905,
+     "seller": 17053,
+     "buyer": 2013,
+     "sellTime": 183
+    },
+    {
+     "auctionId": 25,
+     "price": 52399000,
+     "day": 1905,
+     "seller": 26990,
+     "buyer": -10881,
+     "sellTime": 45
+    },
+    {
+     "auctionId": 26,
+     "price": 52500000,
+     "day": 1905,
+     "seller": 17053,
+     "buyer": -9858,
+     "sellTime": 101
+    },
+    {
+     "auctionId": 27,
+     "price": 52869999,
+     "day": 1905,
+     "seller": -9015,
+     "buyer": 25710,
+     "sellTime": 546
+    },
+    {
+     "auctionId": 28,
+     "price": 52999999,
+     "day": 1906,
+     "seller": -8893,
+     "buyer": 12767,
+     "sellTime": 72
+    },
+    {
+     "auctionId": 29,
+     "price": 53000000,
+     "day": 1906,
+     "seller": 17053,
+     "buyer": -1848,
+     "sellTime": 99
+    },
+    {
+     "auctionId": 30,
+     "price": 53000000,
+     "day": 1906,
+     "seller": 17053,
+     "buyer": 3206,
+     "sellTime": 29
+    },
+    {
+     "auctionId": 31,
+     "price": 53000000,
+     "day": 1906,
+     "seller": 17053,
+     "buyer": -16182,
+     "sellTime": 40
+    },
+    {
+     "auctionId": 32,
+     "price": 52000000,
+     "day": 1906,
+     "seller": -15941,
+     "buyer": -11707,
+     "sellTime": 33
+    },
+    {
+     "auctionId": 33,
+     "price": 51500000,
+     "day": 1906,
+     "seller": 17328,
+     "buyer": -3685,
+     "sellTime": 48
+    },
+    {
+     "auctionId": 34,
+     "price": 51999999,
+     "day": 1906,
+     "seller": 29753,
+     "buyer": -294,
+     "sellTime": 213
+    },
+    {
+     "auctionId": 35,
+     "price": 45999998,
+     "day": 1906,
+     "seller": 27548,
+     "buyer": 27048,
+     "sellTime": 50
+    },
+    {
+     "auctionId": 36,
+     "price": 39980000,
+     "day": 1906,
+     "seller": -15278,
+     "buyer": -10176,
+     "sellTime": 0
+    },
+    {
+     "auctionId": 37,
+     "price": 39980000,
+     "day": 1906,
+     "seller": -15278,
+     "buyer": 29449,
+     "sellTime": 10
+    },
+    {
+     "auctionId": 38,
+     "price": 44055000,
+     "day": 1906,
+     "seller": -10176,
+     "buyer": -16657,
+     "sellTime": 49
+    },
+    {
+     "auctionId": 39,
+     "price": 43500000,
+     "day": 1906,
+     "seller": 1042,
+     "buyer": 4786,
+     "sellTime": 57
+    },
+    {
+     "auctionId": 40,
+     "price": 44000000,
+     "day": 1906,
+     "seller": 25031,
+     "buyer": -14674,
+     "sellTime": 114
+    },
+    {
+     "auctionId": 41,
+     "price": 44500000,
+     "day": 1906,
+     "seller": -30219,
+     "buyer": 31391,
+     "sellTime": 216
+    },
+    {
+     "auctionId": 42,
+     "price": 45799999,
+     "day": 1906,
+     "seller": 2405,
+     "buyer": 578,
+     "sellTime": 313
+    },
+    {
+     "auctionId": 43,
+     "price": 45500000,
+     "day": 1906,
+     "seller": 32162,
+     "buyer": 5779,
+     "sellTime": 15
+    },
+    {
+     "auctionId": 44,
+     "price": 45600000,
+     "day": 1906,
+     "seller": 15686,
+     "buyer": 13723,
+     "sellTime": 22
+    },
+    {
+     "auctionId": 45,
+     "price": 45799999,
+     "day": 1906,
+     "seller": 2405,
+     "buyer": -15226,
+     "sellTime": 368
+    },
+    {
+     "auctionId": 46,
+     "price": 44499999,
+     "day": 1906,
+     "seller": 28340,
+     "buyer": -25753,
+     "sellTime": 17
+    },
+    {
+     "auctionId": 47,
+     "price": 45799999,
+     "day": 1906,
+     "seller": 2405,
+     "buyer": 30977,
+     "sellTime": 443
+    },
+    {
+     "auctionId": 48,
+     "price": 35000000,
+     "day": 1906,
+     "seller": 30260,
+     "buyer": -1265,
+     "sellTime": 0
+    },
+    {
+     "auctionId": 49,
+     "price": 43999999,
+     "day": 1907,
+     "seller": -2088,
+     "buyer": -25744,
+     "sellTime": 7
+    },
+    {
+     "auctionId": 50,
+     "price": 43999999,
+     "day": 1907,
+     "seller": 20980,
+     "buyer": -31010,
+     "sellTime": 122
+    },
+    {
+     "auctionId": 51,
+     "price": 44000000,
+     "day": 1907,
+     "seller": -17741,
+     "buyer": -6173,
+     "sellTime": 164
+    },
+    {
+     "auctionId": 52,
+     "price": 45798000,
+     "day": 1907,
+     "seller": -21503,
+     "buyer": -14635,
+     "sellTime": 251
+    },
+    {
+     "auctionId": 53,
+     "price": 45799999,
+     "day": 1907,
+     "seller": 2405,
+     "buyer": -32448,
+     "sellTime": 760
+    },
+    {
+     "auctionId": 54,
+     "price": 45000000,
+     "day": 1907,
+     "seller": -27004,
+     "buyer": -30747,
+     "sellTime": 7
+    },
+    {
+     "auctionId": 55,
+     "price": 45899999,
+     "day": 1907,
+     "seller": -21109,
+     "buyer": -3455,
+     "sellTime": 3
+    },
+    {
+     "auctionId": 56,
+     "price": 44999999,
+     "day": 1907,
+     "seller": -12818,
+     "buyer": -6764,
+     "sellTime": 20
+    },
+    {
+     "auctionId": 57,
+     "price": 44222220,
+     "day": 1907,
+     "seller": 29402,
+     "buyer": 16869,
+     "sellTime": 33
+    },
+    {
+     "auctionId": 58,
+     "price": 44444444,
+     "day": 1907,
+     "seller": 15725,
+     "buyer": 7399,
+     "sellTime": 137
+    },
+    {
+     "auctionId": 59,
+     "price": 45499999,
+     "day": 1907,
+     "seller": -1265,
+     "buyer": -18943,
+     "sellTime": 24
+    },
+    {
+     "auctionId": 60,
+     "price": 45500000,
+     "day": 1907,
+     "seller": -7257,
+     "buyer": -9563,
+     "sellTime": 197
+    },
+    {
+     "auctionId": 61,
+     "price": 45890000,
+     "day": 1907,
+     "seller": 26401,
+     "buyer": -25884,
+     "sellTime": 56
+    },
+    {
+     "auctionId": 62,
+     "price": 45900000,
+     "day": 1907,
+     "seller": -3024,
+     "buyer": 10447,
+     "sellTime": 1322
+    },
+    {
+     "auctionId": 63,
+     "price": 45900000,
+     "day": 1907,
+     "seller": -3024,
+     "buyer": 32358,
+     "sellTime": 1323
+    },
+    {
+     "auctionId": 64,
+     "price": 24339587,
+     "day": 1907,
+     "seller": 484,
+     "buyer": 7262,
+     "sellTime": 0
+    },
+    {
+     "auctionId": 65,
+     "price": 44676760,
+     "day": 1907,
+     "seller": 10183,
+     "buyer": -2972,
+     "sellTime": 0
+    },
+    {
+     "auctionId": 66,
+     "price": 44678789,
+     "day": 1907,
+     "seller": 678,
+     "buyer": -15046,
+     "sellTime": 96
+    },
+    {
+     "auctionId": 67,
+     "price": 45211497,
+     "day": 1907,
+     "seller": 7262,
+     "buyer": -29665,
+     "sellTime": 229
+    },
+    {
+     "auctionId": 68,
+     "price": 44999990,
+     "day": 1907,
+     "seller": 24087,
+     "buyer": 23812,
+     "sellTime": 9
+    },
+    {
+     "auctionId": 69,
+     "price": 45799999,
+     "day": 1907,
+     "seller": 1844,
+     "buyer": 13574,
+     "sellTime": 69
+    },
+    {
+     "auctionId": 70,
+     "price": 45799999,
+     "day": 1907,
+     "seller": 1844,
+     "buyer": 26034,
+     "sellTime": 89
+    },
+    {
+     "auctionId": 71,
+     "price": 45799999,
+     "day": 1907,
+     "seller": 1844,
+     "buyer": -18054,
+     "sellTime": 146
+    },
+    {
+     "auctionId": 72,
+     "price": 45799999,
+     "day": 1907,
+     "seller": 1844,
+     "buyer": -21970,
+     "sellTime": 161
+    }
+   ]
+  }
+ }
+}
