@@ -35,6 +35,11 @@ public class NonCraftableComponentCapTests
     [TestCase("HelixHelmetForestPledgeScuba.json", 21_000_000)]
     [TestCase("PetSkeletonExpA.json", 11_449_344)]
     [TestCase("PetSkeletonExpB.json", 12_060_647)]
+    [TestCase("DivanBootsDeepMarket.json", 32_099_999)]
+    [TestCase("TitaniumRelicDeepMarket.json", 44_500_000)]
+    [TestCase("TitaniumDrillDeepMarket.json", 36_628_995)]
+    [TestCase("NewYearCakeYear21.json", 40_000_000)]
+    [TestCase("NewYearCakeYear7.json", 58_106_746)]
     public void FindsListingBelowReferencesWithoutExceedingLaterSale(string fixtureName, long expectedTarget)
     {
         var fixture = Fixture.Load(fixtureName);
@@ -343,6 +348,354 @@ public class NonCraftableComponentCapTests
         bucket.Price.Should().BeGreaterThan(9_000_000 * 130 / 100, "a pet listed at 9M is recognisably underpriced");
     }
 
+    /// <summary>
+    /// Forged mining items (drills, Divan armor, relics) sold dozens of times a day for 1.4 to 2 times the craft
+    /// cost of their recipe, so the clean bucket was capped far below every sale and no listing was reported.
+    /// </summary>
+    [Test]
+    public void DeepCleanMarketIsCappedAtLowerQuartileInsteadOfCraftCost()
+    {
+        var service = CreateService(new Fixture { Day = 1000, Bazaar = WithBookTable(), CraftCosts = { [ForgedItem] = 20_000_000 } });
+        var bucket = AddBucket(service, ForgedItem, CleanKey, BucketFromSellers(1000, sellers: 20, references: 20, 35_000_000, 39_000_000));
+
+        service.RefreshLookup(ForgedItem);
+
+        bucket.Price.Should().BeInRange(35_000_000, 36_000_000, "the lower quartile of 20 sales between 35M and 39M, far above the 22.35M craft cost cap");
+    }
+
+    [Test]
+    public void ThinCleanMarketKeepsCraftCostCap()
+    {
+        var service = CreateService(new Fixture { Day = 1000, Bazaar = WithBookTable(), CraftCosts = { [ForgedItem] = 20_000_000 } });
+        var bucket = AddBucket(service, ForgedItem, CleanKey, BucketFromSellers(1000, sellers: 14, references: 14, 35_000_000, 39_000_000));
+
+        service.RefreshLookup(ForgedItem);
+
+        bucket.Price.Should().Be(CraftCostCap, "14 sales are too few to disprove the craft cost");
+    }
+
+    [Test]
+    public void OldCleanMarketKeepsCraftCostCap()
+    {
+        var service = CreateService(new Fixture { Day = 1000, Bazaar = WithBookTable(), CraftCosts = { [ForgedItem] = 20_000_000 } });
+        var bucket = AddBucket(service, ForgedItem, CleanKey, BucketFromSellers(990, sellers: 40, references: 40, 35_000_000, 39_000_000));
+
+        service.RefreshLookup(ForgedItem);
+
+        bucket.Price.Should().Be(CraftCostCap, "sales from more than a week ago do not show the current market");
+    }
+
+    [Test]
+    public void FewSellersCanNotLiftCleanCraftCostCap()
+    {
+        var service = CreateService(new Fixture { Day = 1000, Bazaar = WithBookTable(), CraftCosts = { [ForgedItem] = 20_000_000 } });
+        var bucket = AddBucket(service, ForgedItem, CleanKey, BucketFromSellers(1000, sellers: 6, references: 40, 35_000_000, 39_000_000));
+
+        service.RefreshLookup(ForgedItem);
+
+        bucket.Price.Should().Be(CraftCostCap, "40 sales from 6 sellers count as 6 after the anti manipulation filter");
+    }
+
+    [Test]
+    public void OnlyKeysCappedAtStackCraftCostQualifyForDeepMarketRaise()
+    {
+        var service = CreateService(new Fixture { Day = 1000, Bazaar = WithBookTable(), CraftCosts = { [ForgedItem] = 20_000_000 } });
+        var lookup = service.Lookups.GetOrAdd(ForgedItem, _ => new PriceLookup());
+
+        service.GetCraftCapRaise(ForgedItem, CleanBreakdown()).Should().Be(SniperService.CraftCapRaise.DeepCleanMarket);
+        service.GetCraftCapRaise(ForgedItem, CleanBreakdown(new KeyValuePair<string, string>("rarity_upgrades", "1"))).Should().Be(SniperService.CraftCapRaise.None);
+        service.GetCraftCapRaise("UNCRAFTABLE_ITEM", CleanBreakdown()).Should().Be(SniperService.CraftCapRaise.None, "no craft cost, no stack craft cost cap");
+        lookup.HasMultipleRarities = true;
+        service.GetCraftCapRaise(ForgedItem, CleanBreakdown()).Should().Be(SniperService.CraftCapRaise.None,
+            "items with several rarities are capped at clean price plus reforge, which the market depth must not lift");
+    }
+
+    [Test]
+    public void DeepMarketCountsOnlyTheLastSevenDays()
+    {
+        var references = SpreadOverDays(today: 1000, days: 1, perDay: 14, 35_000_000, 39_000_000);
+        references.Add(Reference(100, 36_000_000, day: 994, buyer: 2_000));
+
+        SniperService.DeepMarketReferenceCap(references, 20_000_000, 1000).Should().BeGreaterThan(0, "day 994 is the seventh day back from day 1000");
+        references[^1] = Reference(100, 36_000_000, day: 993, buyer: 2_000);
+        SniperService.DeepMarketReferenceCap(references, 20_000_000, 1000).Should().Be(0, "day 993 is eight days back, leaving 14 references");
+    }
+
+    [Test]
+    public void DeepMarketIgnoresSalesWithoutKnownBuyer()
+    {
+        var references = SpreadOverDays(today: 1000, days: 1, perDay: 14, 35_000_000, 39_000_000);
+        references.Add(Reference(100, 36_000_000, day: 1000, buyer: 0));
+
+        SniperService.DeepMarketReferenceCap(references, 20_000_000, 1000).Should().Be(0, "a sale without a known buyer can not be checked for wash trading");
+    }
+
+    [Test]
+    public void DeepMarketLowerQuartileIgnoresOlderSales()
+    {
+        var references = SpreadOverDays(today: 1000, days: 7, perDay: 3, 35_000_000, 39_000_000);
+        for (int i = 0; i < 30; i++)
+            references.Add(Reference(500 + i, 25_000_000, day: (short)(980 + i % 10), buyer: (short)(3_000 + i)));
+
+        SniperService.DeepMarketReferenceCap(references, 20_000_000, 1000).Should().BeInRange(35_000_000, 36_000_000,
+            "the quartile is taken over the same week that qualified the market, not the older 25M sales");
+    }
+
+    [Test]
+    public void DeepMarketRaisesAtMostToTwiceTheCraftCost()
+    {
+        var references = SpreadOverDays(today: 1000, days: 7, perDay: 5, 60_000_000, 70_000_000);
+
+        SniperService.DeepMarketReferenceCap(references, 20_000_000, 1000).Should().Be(40_000_000);
+    }
+
+    /// <summary>
+    /// Below about 3.1M the craft cost target (12/11 of the cap plus 500k) is above 1.25 times the cap, so the
+    /// reference cap alone would lower the target.
+    /// </summary>
+    [Test]
+    public void ReferenceCapNeverLowersCheapHighVolumeTarget()
+    {
+        SniperService.HighVolumeCraftCostTarget(10_000_000, 2_000_000, 2_600_000).Should().Be(2_000_000 * 12 / 11 + 500_000);
+    }
+
+    [TestCase(30_000_000, 30_000_000)]
+    [TestCase(20_000_000, 20_500_000)]
+    public void HighVolumeTargetBelowReferenceCapKeepsPercentile(long percentile, long expected)
+    {
+        SniperService.HighVolumeCraftCostTarget(percentile, 22_000_000, 35_000_000).Should().Be(expected);
+    }
+
+    [Test]
+    public void LowVolumeTargetIsTheLargerOfCraftAndReferenceCap()
+    {
+        SniperService.LowVolumeCraftCostTarget(33_000_000, 25_000_000, 0).Should().Be(25_000_000);
+        SniperService.LowVolumeCraftCostTarget(33_000_000, 25_000_000, 36_000_000).Should().Be(33_000_000);
+        SniperService.LowVolumeCraftCostTarget(33_000_000, 25_000_000, 20_000_000).Should().Be(25_000_000);
+    }
+
+    /// <summary>
+    /// A bucket with about five sales a day takes the low volume snipe branch, which capped at the craft cost
+    /// without the reference raise the median got.
+    /// </summary>
+    [Test]
+    public void LowVolumeDeepMarketSnipeIsNotCappedAtCraftCost()
+    {
+        var fixture = Fixture.Load("DivanBootsDeepMarket.json");
+        var bucket = fixture.Lookup.Values.Single();
+        bucket.SetReferences(SpreadOverDays(fixture.Day, days: 7, perDay: 5, 35_000_000, 39_000_000));
+        var service = CreateService(fixture);
+        var found = new List<LowPricedAuction>();
+        service.FoundSnipe += found.Add;
+
+        service.TestNewAuction(fixture.Auction);
+
+        bucket.Volume.Should().BeLessThan(10);
+        var craftCostCap = (long)(fixture.CraftCosts["DIVAN_BOOTS"] * 1.08 + 750_000);
+        found.Should().Contain(f => f.Finder == LowPricedAuction.FinderType.SNIPER && f.TargetPrice > craftCostCap * 21 / 20,
+            "the lowest bin of the deep market, not the craft cost, limits the snipe");
+    }
+
+    /// <summary>
+    /// The snipe finder caps a high volume bucket at the craft cost again; it must apply the same reference raise as
+    /// the median, or a listing below the lowest bin of a deep market is still capped at the craft cost.
+    /// </summary>
+    [Test]
+    public void DeepMarketSnipeIsNotCappedAtCraftCost()
+    {
+        var fixture = Fixture.Load("DivanBootsDeepMarket.json");
+        var service = CreateService(fixture);
+        var found = new List<LowPricedAuction>();
+        service.FoundSnipe += found.Add;
+
+        service.TestNewAuction(fixture.Auction);
+
+        var craftCostCap = (long)(fixture.CraftCosts["DIVAN_BOOTS"] * 1.08 + 750_000);
+        found.Should().Contain(f => f.Finder == LowPricedAuction.FinderType.SNIPER && f.TargetPrice > craftCostCap * 12 / 11 + 500_000,
+            "the lowest bin of the deep market, not the craft cost, limits the snipe");
+    }
+
+    private const string ForgedItem = "FORGED_ITEM";
+    private const long CraftCostCap = 20_000_000L * 108 / 100 + 750_000;
+    private static readonly AuctionKey CleanKey = new(new(), ItemReferences.Reforge.Any, new List<KeyValuePair<string, string>>(), Tier.LEGENDARY, 1);
+
+    /// <summary>
+    /// References spread evenly between <paramref name="low"/> and <paramref name="high"/>, sold by
+    /// <paramref name="sellers"/> sellers in turn to as many different buyers as there are references.
+    /// </summary>
+    private static ReferenceAuctions BucketFromSellers(short day, int sellers, int references, long low, long high)
+    {
+        var bucket = new ReferenceAuctions();
+        for (int i = 0; i < references; i++)
+        {
+            var price = low + (high - low) * i / Math.Max(1, references - 1);
+            bucket.EnqueueReference(new ReferencePrice { AuctionId = i + 1, Price = price, Day = (short)(day - i % 3), Seller = (short)(i % sellers + 1), Buyer = (short)(1_000 + i) });
+        }
+        return bucket;
+    }
+
+    /// <summary>
+    /// Cakes of past years can not be obtained anymore, but were capped at a fixed year value (20M below year 20,
+    /// 2M below year 120) plus the 1M clean cake. Production buckets of year 21 (sales 8M to 62M) and year 7 (50M to
+    /// 99M) were priced at 3.2M and 23M.
+    /// </summary>
+    [TestCase("NewYearCakeYear21.json", 3_200_000)]
+    [TestCase("NewYearCakeYear7.json", 23_000_000)]
+    public void PastYearCakeIsPricedAtLowerQuartileOfItsYear(string fixtureName, long fixedYearCap)
+    {
+        var fixture = Fixture.Load(fixtureName);
+        CreateService(fixture);
+        var bucket = YearBucket(fixture);
+
+        var monthReferences = bucket.References.Where(r => r.Day >= fixture.Day - 30).Select(r => r.Price).ToList();
+        bucket.Price.Should().BeGreaterThan(fixedYearCap * 5 / 4, "the sales of the year disprove the fixed year value");
+        bucket.Price.Should().BeLessThanOrEqualTo(monthReferences.Order().ElementAt(monthReferences.Count / 2), "the cap is the lower quartile, not more");
+    }
+
+    [Test]
+    public void CurrentAndFutureYearCakesKeepFixedYearValue()
+    {
+        var currentYear = (int)Constants.SkyblockYear(DateTime.UtcNow);
+        foreach (var year in new[] { currentYear, currentYear + 1 })
+        {
+            var fixture = CakeFixtureForYear(year);
+            var service = CreateService(fixture);
+
+            var cleanPrice = service.Lookups["NEW_YEAR_CAKE"].CleanPricePerTier[Tier.SPECIAL];
+            YearBucket(fixture, year).Price.Should().BeLessThanOrEqualTo(cleanPrice + 600_000 * 11 / 10, $"a cake of year {year} can still be obtained, its sales of 8M to 62M do not lift the fixed year value");
+        }
+    }
+
+    [Test]
+    public void OnlyCakesBeforeCurrentYearArePastYearCakes()
+    {
+        SniperService.IsPastYearCake(PetBreakdown(Tier.SPECIAL, new KeyValuePair<string, string>("new_years_cake", "530")), 531).Should().BeTrue();
+        SniperService.IsPastYearCake(PetBreakdown(Tier.SPECIAL, new KeyValuePair<string, string>("new_years_cake", "531")), 531).Should().BeFalse();
+        SniperService.IsPastYearCake(PetBreakdown(Tier.SPECIAL, new KeyValuePair<string, string>("new_years_cake", "532")), 531).Should().BeFalse();
+        SniperService.IsPastYearCake(PetBreakdown(Tier.SPECIAL), 531).Should().BeFalse();
+    }
+
+    /// <summary>
+    /// Both missed cakes were resold to the same buyer. Many expensive sales to one buyer count once, so that buyer
+    /// can not lift the year's price.
+    /// </summary>
+    [Test]
+    public void OneBuyerCanNotLiftPastYearCake()
+    {
+        var fixture = Fixture.Load("NewYearCakeYear21.json");
+        var references = new List<ReferencePrice>();
+        for (int i = 0; i < 12; i++)
+            references.Add(new ReferencePrice { AuctionId = i + 1, Price = 60_000_000, Day = (short)(fixture.Day - i), Seller = (short)(100 + i), Buyer = -21100 });
+        for (int i = 0; i < 4; i++)
+            references.Add(new ReferencePrice { AuctionId = 100 + i, Price = 5_000_000, Day = (short)(fixture.Day - i), Seller = (short)(200 + i), Buyer = (short)(300 + i) });
+        var bucket = YearBucket(fixture);
+        bucket.SetReferences(references);
+
+        CreateService(fixture);
+
+        bucket.Price.Should().BeLessThanOrEqualTo(5_000_000, "twelve sales to one buyer count as one");
+    }
+
+    /// <summary>
+    /// A handful of accounts selling one old year to each other must not lift its fixed year value.
+    /// </summary>
+    [TestCase(4, false)]
+    [TestCase(5, false)]
+    [TestCase(6, true)]
+    public void PastYearCakeNeedsSixSellers(int sellers, bool lifted)
+    {
+        var fixture = Fixture.Load("NewYearCakeYear21.json");
+        var bucket = YearBucket(fixture);
+        bucket.SetReferences(CakeSales(fixture.Day, sellers, buyer: i => (short)(300 + i)));
+
+        CreateService(fixture);
+
+        if (lifted)
+            bucket.Price.Should().BeGreaterThan(30_000_000, "six sellers selling to known buyers disprove the fixed year value");
+        else
+            bucket.Price.Should().BeLessThan(5_000_000, $"{sellers} sellers can not lift the fixed year value");
+    }
+
+    [Test]
+    public void UnknownBuyerSalesDoNotCountForPastYearCake()
+    {
+        var references = CakeSales(1000, 5, buyer: i => (short)(300 + i));
+        references.AddRange(CakeSales(1000, 3, buyer: _ => 0, firstSeller: 50));
+
+        SniperService.PastYearCakeReferenceCap(references, 4_000_000, 1000).Should().Be(0, "only five sellers sold to a known buyer");
+        references.Add(CakeSales(1000, 1, buyer: _ => 400, firstSeller: 60)[0]);
+        SniperService.PastYearCakeReferenceCap(references, 4_000_000, 1000).Should().BeGreaterThan(0);
+    }
+
+    [Test]
+    public void SalesOlderThanThirtyDaysDoNotLiftPastYearCake()
+    {
+        SniperService.PastYearCakeReferenceCap(CakeSales(969, 8, buyer: i => (short)(300 + i)), 4_000_000, 1000).Should().Be(0, "sales from the 31st to the 33rd day back");
+        SniperService.PastYearCakeReferenceCap(CakeSales(972, 8, buyer: i => (short)(300 + i)), 4_000_000, 1000).Should().Be(42_000_000,
+            "the lower quartile of eight sales between 40M and 54M from the 28th to the 30th day back");
+    }
+
+    /// <summary>
+    /// One sale per seller, from 40M up in 2M steps, on <paramref name="day"/> and the days before.
+    /// </summary>
+    private static List<ReferencePrice> CakeSales(short day, int sellers, Func<int, short> buyer, int firstSeller = 0)
+    {
+        var references = new List<ReferencePrice>();
+        for (int i = 0; i < sellers; i++)
+            references.Add(new ReferencePrice { AuctionId = 500 + firstSeller + i, Price = 40_000_000 + i * 2_000_000, Day = (short)(day - i % 3), Seller = (short)(100 + firstSeller + i), Buyer = buyer(i) });
+        return references;
+    }
+
+    /// <summary>
+    /// The cake fixtures hold the bucket of the auction's year and the cheap bucket of the newest year (531).
+    /// </summary>
+    private static ReferenceAuctions YearBucket(Fixture fixture, int? year = null)
+    {
+        year ??= int.Parse(fixture.Auction.FlatenedNBT["new_years_cake"]);
+        return fixture.Lookup[$" Any [new_years_cake, {year}] SPECIAL 1"];
+    }
+
+    /// <summary>
+    /// The year 21 fixture with its expensive bucket moved to <paramref name="year"/>.
+    /// </summary>
+    private static Fixture CakeFixtureForYear(int year)
+    {
+        var fixture = Fixture.Load("NewYearCakeYear21.json");
+        var bucket = YearBucket(fixture);
+        fixture.Lookup.Remove(" Any [new_years_cake, 21] SPECIAL 1");
+        fixture.Lookup[$" Any [new_years_cake, {year}] SPECIAL 1"] = bucket;
+        fixture.Auction.FlatenedNBT = new() { ["new_years_cake"] = year.ToString() };
+        return fixture;
+    }
+
+    /// <summary>
+    /// <paramref name="perDay"/> references on each of the <paramref name="days"/> days up to <paramref name="today"/>,
+    /// spread evenly between <paramref name="low"/> and <paramref name="high"/>, each with its own seller and buyer.
+    /// </summary>
+    private static List<ReferencePrice> SpreadOverDays(short today, int days, int perDay, long low, long high)
+    {
+        var count = days * perDay;
+        var references = new List<ReferencePrice>();
+        for (int i = 0; i < count; i++)
+        {
+            var price = low + (high - low) * i / Math.Max(1, count - 1);
+            references.Add(Reference(i + 1, price, (short)(today - i % days), (short)(1_000 + i)));
+        }
+        return references;
+    }
+
+    private static ReferencePrice Reference(long auctionId, long price, short day, short buyer)
+        => new() { AuctionId = auctionId, Price = price, Day = day, Seller = (short)(auctionId + 1), Buyer = buyer };
+
+    private static KeyWithValueBreakdown CleanBreakdown(params KeyValuePair<string, string>[] modifiers)
+    {
+        return new KeyWithValueBreakdown
+        {
+            Key = new AuctionKeyWithValue { Enchants = new List<Enchant>().AsReadOnly(), Modifiers = modifiers.ToList().AsReadOnly(), Tier = Tier.LEGENDARY, Count = 1 },
+            ValueBreakdown = new List<SniperService.RankElem>()
+        };
+    }
+
     private static readonly AuctionKey LowExpPetKey = new(new(), ItemReferences.Reforge.Any,
         new List<KeyValuePair<string, string>> { new("candyUsed", "0"), new("exp", "0.3") }, Tier.LEGENDARY, 1);
 
@@ -445,8 +798,11 @@ public class NonCraftableComponentCapTests
     {
         SniperService.MIN_TARGET = 0;
         SniperService.StartTime = DateTime.UtcNow.AddDays(-fixture.Day - 0.5);
+        var craftCosts = new SniperServiceTests.CraftCostMock();
+        foreach (var cost in fixture.CraftCosts)
+            craftCosts.Costs[cost.Key] = cost.Value;
         var service = new SniperService(new HypixelItemService(null, NullLogger<HypixelItemService>.Instance), null,
-            NullLogger<SniperService>.Instance, new SniperServiceTests.CraftCostMock());
+            NullLogger<SniperService>.Instance, craftCosts);
         if (fixture.Bazaar.Count > 0)
             service.UpdateBazaar(new() { Timestamp = DateTime.UtcNow, Products = fixture.Bazaar.Select(BazaarProduct).ToList() });
         if (fixture.Auction == null)
@@ -476,6 +832,7 @@ public class NonCraftableComponentCapTests
         public long LaterSalePrice;
         public Dictionary<Tier, long> CleanPricePerTier = new();
         public Dictionary<string, double> Bazaar = new();
+        public Dictionary<string, double> CraftCosts = new();
         public ApiSaveAuction Auction;
         public Dictionary<string, ReferenceAuctions> Lookup = new();
         public bool IsSkeleton => Auction.Tag == "PET_SKELETON";
