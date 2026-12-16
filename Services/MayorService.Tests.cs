@@ -47,6 +47,22 @@ public class MayorServiceTests
     }
 
     [Test]
+    public void RefreshAtElectionAndRetryUntilTheWinnerArrives()
+    {
+        // sky-mayor /electionPeriod/range, year 531 started 2026-12-16 at 11:15 UTC.
+        var before = new DateTime(2026, 12, 16, 11, 0, 0, DateTimeKind.Utc);
+        mayorService.SetMayorForYear(530, "Marina");
+
+        var refresh = before + mayorService.RefreshDelay(before);
+
+        refresh.Should().BeCloseTo(before.AddMinutes(15), TimeSpan.FromSeconds(5));
+        MayorService.ElectionYear(refresh).Should().Be(531);
+        mayorService.RefreshDelay(refresh).Should().Be(TimeSpan.FromMinutes(1));
+        mayorService.SetMayorForYear(531, "Cole");
+        mayorService.RefreshDelay(refresh).Should().Be(TimeSpan.FromHours(1));
+    }
+
+    [Test]
     public void GetMayor_ReturnsSetMayor()
     {
         var testTime = new DateTime(2024, 12, 1, 12, 0, 0, DateTimeKind.Utc);
