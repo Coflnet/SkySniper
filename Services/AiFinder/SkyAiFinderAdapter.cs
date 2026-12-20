@@ -150,7 +150,7 @@ public sealed class SkyAiFinderAdapter : IAiFinder, IDisposable
         => Replay(tag, totalStart, addSale, cancellationToken);
 
     public Task ReplayHistory(string tag, CancellationToken cancellationToken)
-        => Replay(tag, DateTime.UtcNow - settings.Model.StoreWindow, AddSale, cancellationToken);
+        => Replay(tag, DateTime.UtcNow - settings.Model.ForTag(tag).StoreWindow, AddSale, cancellationToken);
 
     /// <summary>Feeds the tag's sold auctions since <paramref name="start"/> to <paramref name="addSale"/> inside its replay scope</summary>
     private async Task Replay(string tag, DateTime start, Func<SaveAuction, Task> addSale, CancellationToken cancellationToken)
