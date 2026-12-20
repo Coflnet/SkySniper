@@ -27,6 +27,7 @@ public sealed class SkyAiFinderAdapter : IAiFinder, IDisposable
     private readonly Action<string> report;
     private readonly Func<string?> currentMayor;
     private readonly AiFlipWorker worker;
+    private readonly ItemDetails? itemDetails;
     private readonly Func<string, ISoldAuctionSource>? soldAuctions;
     private readonly Func<bool> costsReady;
     private readonly bool publishFlips;
@@ -53,6 +54,7 @@ public sealed class SkyAiFinderAdapter : IAiFinder, IDisposable
         this.publishFlips = publishFlips;
         worker = new AiFlipWorker(publishFlips ? flipFinder.Check : CheckWithoutPublishing,
             tag => this.costsReady() && model.IsRelevantItem(tag), logger, settings.Worker);
+        this.itemDetails = itemDetails;
         this.soldAuctions = soldAuctions ?? DatabaseSales(itemDetails);
 
         LowPricedAuction? CheckWithoutPublishing(SaveAuction auction)
@@ -121,7 +123,12 @@ public sealed class SkyAiFinderAdapter : IAiFinder, IDisposable
         if (!model.IsRelevantItem(auction.Tag))
             return Task.CompletedTask;
         if (model.Trains)
+        {
+            // The bulk load already reads the indexed item ID needed by the per-tag history replay.
+            if (auction.ItemId > 0)
+                itemDetails?.TagLookup.TryAdd(auction.Tag, auction.ItemId);
             return model.TrainAsync(extractor.Extract(auction));
+        }
         if (costsReady() && CanMoveServedModel(auction))
             model.ObserveSale(extractor.Extract(auction));
         return Task.CompletedTask;

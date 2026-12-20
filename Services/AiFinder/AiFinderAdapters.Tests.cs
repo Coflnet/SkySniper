@@ -270,6 +270,21 @@ public class AiFinderAdaptersTests
         model.Calls.Should().Equal("train HYPERION");
     }
 
+    [Test]
+    public async Task HistoryReplayCanResolveTheItemIdFromBulkSales()
+    {
+        const string tag = "INFERNAL_TERROR_CHESTPLATE";
+        var items = new ItemDetails(null);
+        using var adapter = Adapter(new RecordingModel(trains: true), items: items);
+        var sale = Sale(tag);
+        await adapter.AddSale(sale);
+        items.TagLookup.Should().NotContainKey(tag);
+
+        sale.ItemId = 123;
+        await adapter.AddSale(sale);
+        items.GetItemIdForTag(tag).Should().Be(123);
+    }
+
     [TestCase("HYPERION", 1)]
     [TestCase("INFERNAL_TERROR_CHESTPLATE", 120)]
     public async Task HistoryReplayHoldsTheTagsReplayScope(string tag, int daysAgo)
@@ -356,11 +371,11 @@ public class AiFinderAdaptersTests
         Adapter(new RecordingModel(trains: true), settings: settings).ActiveTags.Should().Equal("HYPERION", "TERMINATOR");
     }
 
-    private static SkyAiFinderAdapter Adapter(RecordingModel model, Func<string, ISoldAuctionSource>? sales = null, AiFinderSettings? settings = null, Func<bool>? costsReady = null)
+    private static SkyAiFinderAdapter Adapter(RecordingModel model, Func<string, ISoldAuctionSource>? sales = null, AiFinderSettings? settings = null, Func<bool>? costsReady = null, ItemDetails? items = null)
     {
         var extractor = new AiFeatureExtractor(null);
         var flipFinder = new AiFlipFinder(model, extractor, NullLogger<AiFlipFinder>.Instance);
-        return new SkyAiFinderAdapter(model, flipFinder, extractor, null!, null, NullLogger<SkyAiFinderAdapter>.Instance,
+        return new SkyAiFinderAdapter(model, flipFinder, extractor, null!, items, NullLogger<SkyAiFinderAdapter>.Instance,
             settings ?? AiFinderSettings.Defaults(model.Trains), soldAuctions: sales, costsReady: costsReady);
     }
 
