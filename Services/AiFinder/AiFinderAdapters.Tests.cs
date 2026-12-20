@@ -270,14 +270,15 @@ public class AiFinderAdaptersTests
         model.Calls.Should().Equal("train HYPERION");
     }
 
-    [Test]
-    public async Task HistoryReplayHoldsTheTagsReplayScope()
+    [TestCase("HYPERION", 1)]
+    [TestCase("INFERNAL_TERROR_CHESTPLATE", 120)]
+    public async Task HistoryReplayHoldsTheTagsReplayScope(string tag, int daysAgo)
     {
         var model = new RecordingModel(trains: true);
 
-        await Adapter(model, _ => new FixedSales(Sale("HYPERION", DateTime.UtcNow.AddDays(-1)))).ReplayHistory("HYPERION", CancellationToken.None);
+        await Adapter(model, _ => new FixedSales(Sale(tag, DateTime.UtcNow.AddDays(-daysAgo)))).ReplayHistory(tag, CancellationToken.None);
 
-        model.Calls.Should().Equal("begin HYPERION", "train HYPERION", "end HYPERION");
+        model.Calls.Should().Equal($"begin {tag}", $"train {tag}", $"end {tag}");
     }
 
     [Test]
@@ -400,7 +401,7 @@ public class AiFinderAdaptersTests
     {
         public List<string> Calls { get; } = new();
         public bool Trains => trains;
-        public bool IsRelevantItem(string tag) => tag is "HYPERION" or "TERMINATOR";
+        public bool IsRelevantItem(string tag) => tag is "HYPERION" or "TERMINATOR" or "INFERNAL_TERROR_CHESTPLATE";
 
         public Task TrainAsync(AiFlipSample flip, CancellationToken cancellationToken = default)
         {
