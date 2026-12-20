@@ -2653,6 +2653,69 @@ namespace Coflnet.Sky.Sniper
             EmanKillValue("250000").Should().Be(83_000_000, "maxed pieces sold 83M to 99M above the piece without kills");
         }
 
+        [TestCase(24_345, 13_350_000, 26_000_000, 27_500_000, 8, 1, 15_957_000)]
+        [TestCase(24_111, 13_160_000, 24_000_000, 27_975_000, 8, 1, 15_626_600)]
+        [TestCase(24_345, 13_350_000, 15_500_000, 27_500_000, 8, 1, 15_500_000)]
+        [TestCase(24_345, 13_350_000, 26_000_000, 21_500_000, 8, 1, 15_500_000)]
+        [TestCase(24_345, 13_350_000, 26_000_000, 27_500_000, 4, 1, 13_350_000)]
+        [TestCase(24_345, 13_350_000, 26_000_000, 27_500_000, 8, 15, 13_350_000)]
+        [TestCase(24_345, 13_350_000, 0, 27_500_000, 8, 1, 13_350_000)]
+        [TestCase(24_345, 23_000_000, 26_000_000, 27_500_000, 8, 1, 23_000_000)]
+        [TestCase(17_500, 13_350_000, 26_000_000, 27_500_000, 8, 1, 13_350_000)]
+        [TestCase(2_028, 13_350_000, 26_000_000, 27_500_000, 8, 1, 13_350_000)]
+        [TestCase(25_000, 13_350_000, 26_000_000, 0, 8, 1, 13_350_000)]
+        [TestCase(24_345, 13_350_000, 26_000_000, 27_500_000, 8, 1, 13_350_000, 3)]
+        [TestCase(24_345, 13_350_000, 26_000_000, 27_500_000, 8, 1, 13_350_000, 4, 15)]
+        [TestCase(24_345, 13_350_000, 26_000_000, 27_500_000, 8, 1, 13_350_000, 4, 1, -1)]
+        [TestCase(24_345, 13_350_000, 26_000_000, 27_500_000, 8, 1, 13_350_000, 4, 1, 0, true)]
+        [TestCase(24_345, 13_350_000, 26_000_000, 27_500_000, 8, 1, 15_500_000, 4, 1, 0, false, 15_500_000)]
+        public void EndermanKillPremiumRequiresRecentSalesAndAnActiveLbin(int kills, long median, long lbin,
+            long nextMedian, short nextSales, int nextAge, long expected, short currentSales = 4, int currentAge = 1,
+            int lbinDayOffset = 0, bool self = false, long nextLbin = 0)
+        {
+            var today = SniperService.GetDay();
+            var buy = new SaveAuction
+            {
+                Tag = "FINAL_DESTINATION_CHESTPLATE", StartingBid = 15_000_000, UId = 10001, Count = 1,
+                Tier = Tier.LEGENDARY, Reforge = ItemReferences.Reforge.ancient, FlatenedNBT = new() { ["eman_kills"] = kills.ToString() },
+                Enchantments = [new(Enchantment.EnchantmentType.ultimate_wisdom, 5)]
+            };
+            if (kills == 24_111)
+                buy.StartingBid = 14_000_000;
+            if (median > 20_000_000)
+                buy.StartingBid = 23_000_000;
+            var next = Dupplicate(buy);
+            next.FlatenedNBT["eman_kills"] = "25000";
+            var lookup = new PriceLookup { Volume = 10 };
+            if (nextMedian > 0)
+            {
+                var nextBucket = new ReferenceAuctions
+                {
+                    Price = nextMedian, OldestRef = (short)(today - nextAge), DeduplicatedReferenceCount = nextSales
+                };
+                if (nextLbin > 0)
+                    nextBucket.Lbins.Add(new ReferencePrice { AuctionId = 10003, Price = nextLbin, Day = today });
+                lookup.Lookup[service.KeyFromSaveAuction(next)] = nextBucket;
+            }
+            var bucket = new ReferenceAuctions
+            {
+                Price = median, Volume = 10, OldestRef = (short)(today - currentAge), DeduplicatedReferenceCount = currentSales
+            };
+            if (lbin > 0)
+                bucket.Lbins.Add(new ReferencePrice { AuctionId = self ? buy.UId : 10002, Price = lbin, Day = (short)(today + lbinDayOffset) });
+            var key = service.KeyFromSaveAuction(buy);
+            lookup.Lookup[key] = bucket;
+            service.Lookups[buy.Tag] = lookup;
+
+            service.GetPrice(buy).Median.Should().Be(expected);
+            service.TestNewAuction(buy);
+            found.Where(f => f.Finder == LowPricedAuction.FinderType.SNIPER_MEDIAN).Select(f => f.TargetPrice)
+                .Should().Equal(expected > buy.StartingBid * 1.05 ? new[] { expected } : Array.Empty<long>());
+            bucket.Price.Should().Be(median);
+            if (kills is >= 10_000 and < 25_000)
+                key.Modifiers.Should().Contain(new KeyValuePair<string, string>("eman_kills", "1"));
+        }
+
         private long EmanKillValue(string kills)
         {
             highestValAuction.FlatenedNBT = new() { { "eman_kills", kills } };
@@ -3434,6 +3497,49 @@ namespace Coflnet.Sky.Sniper
             var flip = found.Where(a => a.Finder == LowPricedAuction.FinderType.SNIPER_MEDIAN).FirstOrDefault();
             Assert.That(flip, Is.Not.Null, "flip should have been found");
             Assert.That(flip.TargetPrice, Is.EqualTo(expectedPrice), "median should be adjusted for exp diff (craft cost capped)");
+        }
+
+        [TestCase(8, 150_000_000, true)]
+        [TestCase(12, 150_000_000, true)]
+        [TestCase(8, 174_000_000, false)]
+        [TestCase(12, 174_000_000, false)]
+        [TestCase(0, 70_000_000, false)]
+        [TestCase(0, 70_000_000, false, false)]
+        public void EquippedDrillSnipeComparesBasePrices(int volume, long bid, bool expected, bool activeLbin = true)
+        {
+            var today = SniperService.GetDay();
+            var drill = new SaveAuction
+            {
+                Tag = "TITANIUM_DRILL_655", StartingBid = 180_000_000, UId = 10003, Count = 1, Tier = Tier.LEGENDARY,
+                FlatenedNBT = new() { ["drill_part_upgrade_module"] = "SUNNY_SIDE_GOBLIN_OMELETTE" },
+                End = DateTime.UtcNow.AddDays(1)
+            };
+            var parts = new PriceLookup { CleanKey = new AuctionKey { Count = 1 } };
+            parts.Lookup[parts.CleanKey] = new ReferenceAuctions { Price = 80_000_000 };
+            service.Lookups["SUNNY_SIDE_GOBLIN_OMELETTE"] = parts;
+            var bucket = new ReferenceAuctions { Price = volume > 0 ? 100_000_000 : 0, Volume = volume };
+            for (var i = 0; volume > 0 && i < 8; i++)
+                bucket.EnqueueReference(new ReferencePrice { AuctionId = 10010 + i, Price = 100_000_000, Day = (short)(today - 2) });
+            var lookup = new PriceLookup { Volume = volume };
+            lookup.Lookup[service.KeyFromSaveAuction(drill)] = bucket;
+            service.Lookups[drill.Tag] = lookup;
+
+            var buy = Dupplicate(drill);
+            buy.StartingBid = bid;
+            if (activeLbin)
+            {
+                service.TestNewAuction(drill, triggerEvents: false);
+                service.ProcessLbins();
+                bucket.Lbin.Price.Should().Be(100_000_000);
+                service.GetPrice(buy).Lbin.Price.Should().Be(180_000_000);
+            }
+            service.TestNewAuction(buy);
+
+            var snipes = found.Where(a => a.Finder == LowPricedAuction.FinderType.SNIPER).ToArray();
+            if (expected)
+                snipes.Should().ContainSingle().Which.TargetPrice.Should().BeInRange(176_500_000, 177_550_000);
+            else
+                snipes.Should().BeEmpty();
         }
 
         [Test]

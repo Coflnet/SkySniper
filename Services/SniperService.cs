@@ -905,6 +905,9 @@ ORDER BY l.`AuctionId`  DESC;
                 if (result.Median == default && bucket.Price != default)
                 {
                     AssignMedian(result, itemKey, bucket, gemVal);
+                    var killPremium = GetEndermanKillPremium(auction, itemKey, bucket, lookup);
+                    if (killPremium > 0)
+                        result.Median += Math.Max(0, killPremium - (result.Median - bucket.Price - gemVal));
                 }
             }
             if (result.Median == default)
@@ -5756,11 +5759,12 @@ ORDER BY l.`AuctionId`  DESC;
                 {
                     using var tryFind = !triggerEvents ? null : activitySource?.StartActivity("TryFind", ActivityKind.Internal);
                     long extraValue = GetExtraValue(auction, key) - conversionCost;
+                    var killPremium = i == 0 ? GetEndermanKillPremium(auction, key, bucket, lookup) : 0;
                     var findFlipStart = Stopwatch.GetTimestamp();
                     var foundFlip = FindFlip(auction, lbinPrice, medPrice, bucket, key, lookup, basekey, extraValue, props =>
                     {
                         props["breakdown"] = JsonConvert.SerializeObject(basekey.ValueBreakdown);
-                    }, fastMode);
+                    }, fastMode, killPremium);
                     findFlipDuration.Observe(Stopwatch.GetElapsedTime(findFlipStart).TotalSeconds);
                     if (foundFlip)
                         shouldTryToFindClosest = false; // found a snipe, no need to check other lower value buckets
@@ -6822,6 +6826,42 @@ ORDER BY l.`AuctionId`  DESC;
             return gemValue;
         }
 
+        private long GetEndermanKillPremium(SaveAuction auction, AuctionKey key, ReferenceAuctions bucket, PriceLookup lookup)
+        {
+            if (bucket.Price <= 0 || !auction.Tag.StartsWith("FINAL_DESTINATION_", StringComparison.Ordinal)
+                || auction.FlatenedNBT?.TryGetValue("eman_kills", out var rawKills) != true
+                || !int.TryParse(rawKills, out var kills) || kills <= 20_000 || kills >= 25_000)
+                return 0;
+
+            var today = GetDay();
+            var oldestAllowed = today - 14;
+            if (bucket.DeduplicatedReferenceCount < 4 || bucket.OldestRef < oldestAllowed)
+                return 0;
+
+            var lbin = bucket.Lbins?.Find(l => l.AuctionId != 0 && l.AuctionId != auction.UId && l.Day >= today && l.Price > 0) ?? default;
+            if (lbin.Price <= bucket.Price)
+                return 0;
+
+            // Use the existing tiers and only borrow from the same armor configuration one tier up.
+            var modifiers = key.Modifiers.ToArray();
+            var killIndex = Array.IndexOf(modifiers, new KeyValuePair<string, string>("eman_kills", "1"));
+            if (killIndex < 0)
+                return 0;
+            modifiers[killIndex] = new("eman_kills", "2");
+            var nextKey = new AuctionKey(key) { Modifiers = new(modifiers) };
+            if (!lookup.Lookup.TryGetValue(nextKey, out var nextBucket) || nextBucket.DeduplicatedReferenceCount < 5
+                || nextBucket.OldestRef < oldestAllowed)
+                return 0;
+
+            var nextTierPremium = KillCounterValue.ReferenceDifference("eman_kills", "2", "1");
+            var nextLbin = nextBucket.Lbins?.Find(l => l.AuctionId != 0 && l.Day >= today && l.Price > 0) ?? default;
+            var cap = Math.Min(lbin.Price, nextBucket.Price - nextTierPremium);
+            if (nextLbin.Price > 0)
+                cap = Math.Min(cap, nextLbin.Price);
+            // Recover at most half the existing tier step, and only near the next tier.
+            return Math.Clamp(cap - bucket.Price, 0, nextTierPremium * (kills - 20_000) / 10_000);
+        }
+
         private bool FindFlip(SaveAuction auction,
                               double lbinPrice,
                               double minMedPrice,
@@ -6831,19 +6871,22 @@ ORDER BY l.`AuctionId`  DESC;
                               KeyWithValueBreakdown breakdown,
                               long extraValue = 0,
                               Action<Dictionary<string, string>> addProps = null,
-                              bool fastMode = false)
+                              bool fastMode = false,
+                              long killPremium = 0)
         {
             var l = lookup.Lookup;
             var expValue = GetValueDifferenceForExp(auction, key, l);
             var volume = bucket.Volume;
-            var medianPrice = bucket.Price + extraValue;
+            var medianPrice = bucket.Price + extraValue + killPremium;
             var groupTag = GetAuctionGroupTag(auction.Tag);
             var foundSnipe = false;
-            if ((bucket.Lbin.Price > lbinPrice || bucket.Price == 0) && (MaxMedianPriceForSnipe(bucket, breakdown) > lbinPrice)
+            // LBINs and reference caps are stored without removable components.
+            var baseLbinPrice = Math.Max(0, lbinPrice - Math.Max(extraValue, 0));
+            if ((bucket.Lbin.Price > baseLbinPrice || bucket.Price == 0) && (MaxMedianPriceForSnipe(bucket, breakdown) > baseLbinPrice)
                 && (!fastMode || bucket.Volume > 5)
                )
             {
-                foundSnipe = PotentialSnipe(auction, groupTag, lbinPrice, bucket, key, lookup, extraValue, breakdown);
+                foundSnipe = PotentialSnipe(auction, groupTag, baseLbinPrice, bucket, key, lookup, extraValue, breakdown);
             }
             if (medianPrice > minMedPrice && BucketHasEnoughReferencesForPrice(bucket, lookup))
             {
@@ -6852,7 +6895,7 @@ ORDER BY l.`AuctionId`  DESC;
                     adjustedMedianPrice = CheckHigherValueKeyForLowerPrice(bucket, key, l, medianPrice);
                 if (Activity.Current is { IsAllDataRequested: true })
                     Activity.Current.Log($"Bucket has enough references {bucket.ReferenceCount} and medianPrice > minMedPrice {medianPrice} > {minMedPrice} adjusted {adjustedMedianPrice} {extraValue} {expValue}");
-                if (adjustedMedianPrice + extraValue < minMedPrice)
+                if (adjustedMedianPrice + extraValue + killPremium < minMedPrice)
                 {
                     if (WouldLogNonFlip(volume, bucket))
                         LogNonFlip(auction, bucket, key, extraValue, volume, medianPrice, $"Adjusted median {adjustedMedianPrice} lower than min price {minMedPrice} {extraValue}");
@@ -6877,7 +6920,12 @@ ORDER BY l.`AuctionId`  DESC;
                 var keyMissing = key.ValueSubstract > 5_000_000 ? (key.ValueSubstract - extraValue - 1_000_000) / 2 + MoreIfExpensive(bucket.Price, key) : 0;
                 keyMissing = CapKeyMissing(keyMissing, auction.StartingBid, lookup, key);
                 props.Add("keyMissing", keyMissing.ToString());
-                FoundAFlip(auction, bucket, LowPricedAuction.FinderType.SNIPER_MEDIAN, adjustedMedianPrice + extraValue + expValue + keyMissing, props, key, extraValue);
+                if (killPremium > 0)
+                {
+                    killPremium = Math.Max(0, killPremium - Math.Max(0, expValue + keyMissing));
+                    props["endermanKillPremium"] = killPremium.ToString();
+                }
+                FoundAFlip(auction, bucket, LowPricedAuction.FinderType.SNIPER_MEDIAN, adjustedMedianPrice + extraValue + expValue + keyMissing + killPremium, props, key, extraValue);
             }
             if (medianPrice - auction.StartingBid < 2_500_000 && bucket.RiskyEstimate > minMedPrice
                 && (bucket.Lbin.AuctionId == default || bucket.Lbin.Price * 1.04 > lbinPrice))
@@ -7145,13 +7193,14 @@ ORDER BY l.`AuctionId`  DESC;
                 Activity.Current.Log("Stacksize 1 is cheaper");
                 return false;
             }
-            var targetPrice = Math.Min(higherValueLowerBin - 1, MaxMedianPriceForSnipe(bucket, breakdown)) + extraValue - MIN_TARGET / 200;
+            var removableValue = Math.Max(extraValue, 0);
+            var targetPrice = Math.Min(higherValueLowerBin - 1, MaxMedianPriceForSnipe(bucket, breakdown)) + Math.Min(extraValue, 0) - MIN_TARGET / 200;
             if (bucket.Price != 0)
                 if (bucket.Price > 500_000_000)
                     targetPrice = Math.Min(targetPrice, (long)(bucket.Price * 1.1));
                 else
                     targetPrice = Math.Min(targetPrice, bucket.Price * 2);
-            if (targetPrice < auction.StartingBid * 1.03)
+            if (targetPrice + removableValue < auction.StartingBid * 1.03)
                 return false;
             var percentile = long.MaxValue;
 
@@ -7194,6 +7243,8 @@ ORDER BY l.`AuctionId`  DESC;
                     var domIndex = GetOrBuildDominatorIndex(lookup);
                     var higherValueKeyCount = PotentialSnipeHigherValueScan(
                         domIndex, groupTag.tag, key, bucket.Lbin.Price, out lowestLbin, out int allReferencesCount, out hvSampleCount);
+                    if (removableValue > 0 && refCount == 0 && allReferencesCount == 0)
+                        return false;
                     // 25th percentile of all references
                     referencePrice = PotentialSnipeQuarterPercentile(allReferencesCount, targetPrice / 2);
 
@@ -7283,7 +7334,9 @@ ORDER BY l.`AuctionId`  DESC;
             }
             props["percentile"] = percentile.ToString();
             targetPrice = Math.Min(targetPrice, percentile);
-            return FoundAFlip(auction, bucket, LowPricedAuction.FinderType.SNIPER, targetPrice, props, key, extraValue);
+            if (targetPrice <= 0 && removableValue > 0)
+                return false;
+            return FoundAFlip(auction, bucket, LowPricedAuction.FinderType.SNIPER, targetPrice + removableValue, props, key, extraValue);
         }
 
         // ===== R2-B: de-LINQ'd PotentialSnipe percentile / higher-value-scan helpers =====
