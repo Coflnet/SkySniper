@@ -1076,6 +1076,64 @@ namespace Coflnet.Sky.Sniper
         }
 
         [Test]
+        public void ClosestFinderDoesNotRaiseCraftCostThreshold()
+        {
+            var sample = highestValAuction;
+            sample.Tag = "SHADOW_ASSASSIN_HELMET";
+            sample.Tier = Tier.EPIC;
+            sample.StartingBid = 40_000_000;
+            sample.FlatenedNBT = new() { ["hpc"] = "10" };
+            SetBazaarPrice("HOT_POTATO_BOOK", 1_000_000);
+            var lookup = new PriceLookup();
+            lookup.CleanPricePerTier[Tier.EPIC] = 40_000_000;
+            service.Lookups[sample.Tag] = lookup;
+            service.State = SniperState.Ready;
+
+            service.TestNewAuction(sample);
+
+            found.Where(f => f.Finder == LowPricedAuction.FinderType.CraftCost)
+                .Select(f => f.TargetPrice).Should().Equal(48_500_000L);
+        }
+
+        [TestCase(100_000_000L, 106_000_000L, 0L)]
+        [TestCase(100_000L, 210_000L, 0L)]
+        [TestCase(100_000_000L, 125_000_000L, 113_378_684L)]
+        [TestCase(100_000_000L, 112_000_000L, 0L, true)]
+        public void PriceDiscountUsesFinalTargetForPublication(long bid, long target, long expected, bool diana = false)
+        {
+            var minimumTarget = SniperService.MIN_TARGET;
+            try
+            {
+                SniperService.MIN_TARGET = 200_000;
+                var auction = new SaveAuction { Tag = "MYTHOS_FRAGMENT", StartingBid = bid };
+                short initialHits = diana ? (short)0 : (short)2;
+                var bucket = new ReferenceAuctions { HitsSinceCalculating = initialHits };
+                if (diana)
+                    service.SetMayorService(new DianaAdjustment());
+                var publish = typeof(SniperService).GetMethod("FoundAFlip", BindingFlags.Instance | BindingFlags.NonPublic);
+                var accepted = publish.Invoke(service, new object[]
+                {
+                    auction, bucket, LowPricedAuction.FinderType.SNIPER_MEDIAN, target, new Dictionary<string, string>(), null, 0L
+                });
+
+                accepted.Should().Be(expected > 0);
+                found.Select(f => f.TargetPrice).Should().Equal(expected > 0 ? new[] { expected } : Array.Empty<long>());
+                Assert.That(bucket.HitsSinceCalculating, Is.EqualTo(initialHits + (expected > 0 ? 1 : 0)));
+            }
+            finally
+            {
+                SniperService.MIN_TARGET = minimumTarget;
+            }
+        }
+
+        private sealed class DianaAdjustment : IMayorService
+        {
+            public string GetMayor(DateTime time) => "Diana";
+            public string GetPreviousMayor(DateTime time) => "Diana";
+            public bool IsDianaItemsAdjustmentActive(DateTime time) => true;
+        }
+
+        [Test]
         public void CraftCostValueLookupKeepsLastValueOfDuplicateKeys()
         {
             var breakdown = new List<SniperService.RankElem>
@@ -2971,6 +3029,35 @@ namespace Coflnet.Sky.Sniper
         }
 
         [Test]
+        public void RejectedClosestFlipsDoNotConsumeStonksHits()
+        {
+            var sample = highestValAuction;
+            sample.Tag = "SHADOW_ASSASSIN_HELMET";
+            sample.Tier = Tier.EPIC;
+            sample.FlatenedNBT = new();
+            sample.StartingBid = 100_000_000;
+            var lookup = new PriceLookup();
+            lookup.CleanPricePerTier[Tier.EPIC] = 100_000_000;
+            var bucket = new ReferenceAuctions { Price = 150_000_000 };
+            lookup.Lookup[new AuctionKey(service.KeyFromSaveAuction(sample)) { Count = 2 }] = bucket;
+            service.Lookups[sample.Tag] = lookup;
+            service.State = SniperState.Ready;
+
+            for (var i = 0; i < 11; i++)
+                service.TestNewAuction(sample);
+
+            bucket.StonksHits.Should().Be(0);
+            found.Should().NotContain(f => f.Finder == LowPricedAuction.FinderType.STONKS);
+
+            sample.StartingBid = 40_000_000;
+            service.TestNewAuction(sample);
+
+            bucket.StonksHits.Should().Be(1);
+            found.Where(f => f.Finder == LowPricedAuction.FinderType.STONKS)
+                .Select(f => f.TargetPrice).Should().Equal(67_500_000L);
+        }
+
+        [Test]
         public void CapValueAtSingleCount()
         {
             highestValAuction.FlatenedNBT = new();
@@ -4044,7 +4131,8 @@ namespace Coflnet.Sky.Sniper
             AddVolume(sale, 1);
             TestNewAuction(overvalued);
             TestNewAuction(flip);
-            Assert.That(found.Last().TargetPrice, Is.EqualTo((10_000_000 + 9_000_000 * 1.1) * 1.05));
+            Assert.That(found.Last(f => f.Finder == LowPricedAuction.FinderType.SNIPER).TargetPrice,
+                Is.EqualTo((10_000_000 + 9_000_000 * 1.1) * 1.05));
         }
         [Test]
         public void SniperNoVolumeLimitedByMoreAttribMedian()
