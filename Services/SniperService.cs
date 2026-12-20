@@ -5792,7 +5792,7 @@ ORDER BY l.`AuctionId`  DESC;
                     using var risky = !triggerEvents ? null : activitySource?.StartActivity("Risky", ActivityKind.Internal);
                     try
                     {
-                        TryFindClosestRisky(auction, lookup, basekey, ref medPrice);
+                        TryFindClosestRisky(auction, lookup, basekey, medPrice);
                     }
                     catch (System.Exception e)
                     {
@@ -6451,7 +6451,7 @@ ORDER BY l.`AuctionId`  DESC;
             return IsRune(auction.Tag);
         }
 
-        private void TryFindClosestRisky(SaveAuction auction, PriceLookup l, KeyWithValueBreakdown keyWithBreakdown, ref double medPrice)
+        private void TryFindClosestRisky(SaveAuction auction, PriceLookup l, KeyWithValueBreakdown keyWithBreakdown, double medPrice)
         {
             if (IsRune(auction.Tag)) // TODO: compare levels
                 return;
@@ -6585,8 +6585,8 @@ ORDER BY l.`AuctionId`  DESC;
             props.Add("cleanPrice", cleanPrice.ToString());
             var modifierValue = (detailedKey.ValueBreakdown.Where(v => v?.Modifier.Key != "candyUsed").Sum(v => v.Value) + cleanPrice) * 1.1;
             targetPrice = Math.Min(targetPrice, (long)modifierValue);
-            closest.Value.StonksHits++;
-            FoundAFlip(auction, closest.Value, LowPricedAuction.FinderType.STONKS, targetPrice, props);
+            if (FoundAFlip(auction, closest.Value, LowPricedAuction.FinderType.STONKS, targetPrice, props))
+                closest.Value.StonksHits++;
         }
 
         private long AdjustForAttributes(double medPrice, AuctionKey key, List<KeyValuePair<string, string>> missingModifiers, SaveAuction auction)
@@ -7750,11 +7750,8 @@ ORDER BY l.`AuctionId`  DESC;
                 targetPrice += fragmentValue;
                 props["fragmentValue"] = fragmentValue.ToString();
             }
-            if (targetPrice < MIN_TARGET || targetPrice < auction.StartingBid * 1.03)
-            {
-                LogNonFlip(auction, bucket, defaultKey, 0, bucket.Volume, targetPrice, "Target price too low " + targetPrice);
-                return false; // to low
-            }
+            if (!MeetsTarget())
+                return false;
             var refAge = (GetDay() - bucket.OldestRef);
             if (bucket.OldestRef != 0 && (refAge > 60 && IsNotClean(auction) || State < SniperState.FullyLoaded && refAge > 10))
             {
@@ -7773,18 +7770,15 @@ ORDER BY l.`AuctionId`  DESC;
             props["volat"] = bucket.Volatility.ToString();
             props["minToSell"] = (bucket.TimeToSell * (refAge / 10 + 1)).ToString();
 
-            if (type == LowPricedAuction.FinderType.SNIPER_MEDIAN && bucket.HitsSinceCalculating < 10
-                && IsProbablyNotBait(auction, targetPrice))
+            var medianHits = bucket.HitsSinceCalculating;
+            var countMedianHit = type == LowPricedAuction.FinderType.SNIPER_MEDIAN && medianHits < 10
+                && IsProbablyNotBait(auction, targetPrice);
+            if (countMedianHit)
             {
-                if (bucket.HitsSinceCalculating > bucket.Volume / 10)
-                    targetPrice = (long)(targetPrice / Math.Pow(1.05, bucket.HitsSinceCalculating));
-                props["hits"] = bucket.HitsSinceCalculating.ToString();
-                bucket.HitsSinceCalculating++;
+                if (medianHits > bucket.Volume / 10)
+                    targetPrice = (long)(targetPrice / Math.Pow(1.05, medianHits));
+                props["hits"] = medianHits.ToString();
             }
-            using var found = activitySource?.StartActivity("FoundFlip", ActivityKind.Internal);
-            found?.AddTag("uuid", auction.Uuid);
-            if (found is { IsAllDataRequested: true })
-                found.Log($"Found flip {auction.Uuid} {targetPrice} {type} {bucket.Volume}");
 
             // Apply Diana adjustment to Diana-related items when Diana's term is ending or just ended
             if (mayorService != null
@@ -7794,6 +7788,17 @@ ORDER BY l.`AuctionId`  DESC;
                 targetPrice = (long)(targetPrice * 0.9);
                 props["diana-adj"] = "true";
             }
+
+            if (!MeetsTarget())
+                return false;
+
+            if (countMedianHit)
+                bucket.HitsSinceCalculating++;
+
+            using var found = activitySource?.StartActivity("FoundFlip", ActivityKind.Internal);
+            found?.AddTag("uuid", auction.Uuid);
+            if (found is { IsAllDataRequested: true })
+                found.Log($"Found flip {auction.Uuid} {targetPrice} {type} {bucket.Volume}");
 
             snipesFoundCounter.WithLabels(type.ToString()).Inc();
             FoundSnipe?.Invoke(new LowPricedAuction()
@@ -7814,6 +7819,14 @@ ORDER BY l.`AuctionId`  DESC;
                 Finder = type
             });
             return true;
+
+            bool MeetsTarget()
+            {
+                if (targetPrice >= MIN_TARGET && targetPrice >= auction.StartingBid * 1.03)
+                    return true;
+                LogNonFlip(auction, bucket, defaultKey, 0, bucket.Volume, targetPrice, "Target price too low " + targetPrice);
+                return false;
+            }
 
             static bool IsProbablyNotBait(SaveAuction auction, long targetPrice)
             {
