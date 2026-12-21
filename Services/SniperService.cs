@@ -7132,13 +7132,15 @@ ORDER BY l.`AuctionId`  DESC;
         private bool PotentialSnipe(SaveAuction auction, (string tag, long costSubstract) groupTag, double lbinPrice, ReferenceAuctions bucket, AuctionKey key, PriceLookup lookup, long extraValue, KeyWithValueBreakdown breakdown)
         {
             var l = lookup.Lookup;
+            var listing = bucket.Lbin;
             var lowestHigherBin = GetLbinCap(groupTag.tag, lookup, breakdown);
-            var higherValueLowerBin = bucket.Lbin.Price;
-            if (lowestHigherBin.AuctionId != default)
-                if (lowestHigherBin.Price < lbinPrice)
-                    return false;
-                else if (higherValueLowerBin > lowestHigherBin.Price || higherValueLowerBin == 0)
-                    higherValueLowerBin = lowestHigherBin.Price;
+            if (lowestHigherBin.AuctionId != 0 && lowestHigherBin.Price < lbinPrice)
+                return false;
+            if (lowestHigherBin.Price != 0 && (listing.Price == 0 || lowestHigherBin.Price < listing.Price))
+                listing = lowestHigherBin;
+            if (listing.Price <= 0 || listing.AuctionId == 0 || listing.AuctionId == auction.UId)
+                return false;
+            var higherValueLowerBin = listing.Price;
 
             if (IsStacksize1Cheaper(lbinPrice, key, l))
             {
@@ -7227,7 +7229,7 @@ ORDER BY l.`AuctionId`  DESC;
                 if (percentile < lbinPrice)
                     return false; // to low already don't waste time
                 // gate passed -> now allocate the props dict and replay the deferred writes in the ORIGINAL insertion order
-                props = CreateReference(bucket.Lbin.AuctionId, key, extraValue, bucket);
+                props = CreateReference(listing.AuctionId, key, extraValue, bucket);
                 props["mVal"] = bucket.Price.ToString();
                 props["hvlbin"] = hvlbinProp;
                 if (sellerMatchProp != null)
@@ -7276,7 +7278,7 @@ ORDER BY l.`AuctionId`  DESC;
             else
             {
                 // the else branch has no reject gate before FoundAFlip, so allocate + replay mVal/hvlbin here (same order)
-                props = CreateReference(bucket.Lbin.AuctionId, key, extraValue, bucket);
+                props = CreateReference(listing.AuctionId, key, extraValue, bucket);
                 props["mVal"] = bucket.Price.ToString();
                 props["hvlbin"] = hvlbinProp;
                 CapHighValue(groupTag, bucket, key, breakdown, higherValueLowerBin, ref targetPrice, ref percentile, props);

@@ -4046,6 +4046,42 @@ namespace Coflnet.Sky.Sniper
             rarePriceCapped.TargetPrice.Should().Be(20_000_000);
         }
 
+        [TestCase(0, null, 0, 0)]
+        [TestCase(5, null, 0, 0)]
+        [TestCase(9, null, 9, 23_333_333)]
+        [TestCase(0, 10, 10, 17_999_999)]
+        [TestCase(9, 10, 10, 17_999_999)]
+        [TestCase(9, 0, 0, 0)]
+        [TestCase(9, 5, 0, 0)]
+        public void SnipeUsesAnIndependentListing(long ownId, long? higherId, long expectedId, long expectedTarget)
+        {
+            var auction = highestValAuction;
+            auction.FlatenedNBT = new() { ["raider_kills"] = "12437" };
+            auction.StartingBid = 5_000_000;
+            auction.HighestBidAmount = 20_000_000;
+            AddVolume(auction, 15);
+            service.GetBucketForAuction(auction).auctions.Lbins.Add(new() { AuctionId = ownId, Price = 40_000_000 });
+            if (higherId is long higherAuctionId)
+            {
+                var higher = Dupplicate(auction);
+                higher.FlatenedNBT["raider_kills"] = "220000";
+                service.GetBucketForAuction(higher).auctions.Lbins.Add(new() { AuctionId = higherAuctionId, Price = 18_000_000 });
+            }
+
+            service.TestNewAuction(auction);
+
+            var snipes = found.Where(f => f.Finder == LowPricedAuction.FinderType.SNIPER);
+            if (expectedId == 0)
+                Assert.That(snipes, Is.Empty);
+            else
+            {
+                var snipe = snipes.Single();
+                Assert.That(snipe.TargetPrice, Is.EqualTo(expectedTarget));
+                Assert.That(snipe.AdditionalProps["reference"], Is.EqualTo(AuctionService.Instance.GetUuid(expectedId)));
+            }
+            Assert.That(found.Any(f => f.Finder == LowPricedAuction.FinderType.SNIPER_MEDIAN), Is.True);
+        }
+
         [Test]
         public void SniperLimitedByMorePropLbin()
         {
