@@ -6415,6 +6415,40 @@ ORDER BY l.`AuctionId`  DESC;
 
         public static readonly HashSet<string> HyperionGroup = new() { "SCYLLA", "VALKYRIE", "NECRON_BLADE", "ASTRAEA" };
         public static readonly HashSet<string> WinterFragmentGroup = new() { "STARRED_GLACIAL_SCYTHE", "STARRED_ICE_SPRAY_WAND", "STARRED_YETI_SWORD" };
+        /// <summary>
+        /// Upgrade recipes using slayer fragments, these share the STARRED_ prefix with fragged dungeon items
+        /// </summary>
+        private static readonly Dictionary<string, (string fragment, int fragments, string drop, int drops)> SlayerUpgrades = new()
+        {
+            ["STARRED_TERMINATOR"] = ("VOIDGLOOM_FRAGMENT", 18, "NULL_OVOID", 128),
+            ["STARRED_ATOMSPLIT_KATANA"] = ("VOIDGLOOM_FRAGMENT", 18, "NULL_OVOID", 128),
+            ["STARRED_FINAL_DESTINATION_HELMET"] = ("VOIDGLOOM_FRAGMENT", 4, "NULL_OVOID", 32),
+            ["STARRED_FINAL_DESTINATION_CHESTPLATE"] = ("VOIDGLOOM_FRAGMENT", 4, "NULL_OVOID", 32),
+            ["STARRED_FINAL_DESTINATION_LEGGINGS"] = ("VOIDGLOOM_FRAGMENT", 4, "NULL_OVOID", 32),
+            ["STARRED_FINAL_DESTINATION_BOOTS"] = ("VOIDGLOOM_FRAGMENT", 4, "NULL_OVOID", 32),
+            ["STARRED_HEARTMAW_DAGGER"] = ("INFERNO_FRAGMENT", 18, "MOLTEN_POWDER", 128),
+            ["STARRED_HEARTFIRE_DAGGER"] = ("INFERNO_FRAGMENT", 18, "MOLTEN_POWDER", 128),
+            ["STARRED_ANNIHILATION_CLOAK"] = ("INFERNO_FRAGMENT", 20, "MOLTEN_POWDER", 128),
+            ["STARRED_REAPER_MASK"] = ("REVENANT_FRAGMENT", 12, "REVENANT_VISCERA", 64),
+            ["STARRED_AXE_OF_THE_SHREDDED"] = ("REVENANT_FRAGMENT", 18, "REVENANT_VISCERA", 128),
+            ["STARRED_WARDEN_HELMET"] = ("REVENANT_FRAGMENT", 20, "REVENANT_VISCERA", 128),
+            ["STARRED_REAPER_CHESTPLATE"] = ("REVENANT_FRAGMENT", 4, "REVENANT_VISCERA", 32),
+            ["STARRED_REAPER_LEGGINGS"] = ("REVENANT_FRAGMENT", 4, "REVENANT_VISCERA", 32),
+            ["STARRED_REAPER_BOOTS"] = ("REVENANT_FRAGMENT", 4, "REVENANT_VISCERA", 32),
+            ["STARRED_MOSQUITO_BOW"] = ("TARANTULA_FRAGMENT", 18, "TARANTULA_SILK", 128),
+            ["STARRED_PRIMORDIAL_HELMET"] = ("TARANTULA_FRAGMENT", 4, "TARANTULA_SILK", 32),
+            ["STARRED_PRIMORDIAL_CHESTPLATE"] = ("TARANTULA_FRAGMENT", 4, "TARANTULA_SILK", 32),
+            ["STARRED_PRIMORDIAL_LEGGINGS"] = ("TARANTULA_FRAGMENT", 4, "TARANTULA_SILK", 32),
+            ["STARRED_PRIMORDIAL_BOOTS"] = ("TARANTULA_FRAGMENT", 4, "TARANTULA_SILK", 32),
+            ["STARRED_THE_PRIMORDIAL"] = ("TARANTULA_FRAGMENT", 20, "TARANTULA_SILK", 128),
+            ["STARRED_STING"] = ("TARANTULA_FRAGMENT", 18, "TARANTULA_SILK", 128),
+            ["STARRED_WOLFHOUND_HELMET"] = ("SVEN_FRAGMENT", 4, "GOLDEN_TOOTH", 32),
+            ["STARRED_WOLFHOUND_CHESTPLATE"] = ("SVEN_FRAGMENT", 4, "GOLDEN_TOOTH", 32),
+            ["STARRED_WOLFHOUND_LEGGINGS"] = ("SVEN_FRAGMENT", 4, "GOLDEN_TOOTH", 32),
+            ["STARRED_WOLFHOUND_BOOTS"] = ("SVEN_FRAGMENT", 4, "GOLDEN_TOOTH", 32),
+            ["STARRED_VENGEFUL_MONARCH_GLOVES"] = ("SVEN_FRAGMENT", 20, "GOLDEN_TOOTH", 128),
+            ["STARRED_POOCH_SWORD"] = ("SVEN_FRAGMENT", 18, "GOLDEN_TOOTH", 128),
+        };
         private static readonly HashSet<string> MidasTags = new HashSet<string>
         {
             "MIDAS_STAFF",
@@ -6425,7 +6459,7 @@ ORDER BY l.`AuctionId`  DESC;
         // ConcurrentDictionary keys (not HashSet): these are mutated at runtime by the sold-item consumer
         // (UpdateFraggedAndRune) while ShardedAuctionDispatcher.ShardFor and every shard worker call
         // GetAuctionGroupTag/IsRune concurrently — HashSet.Contains racing Add (resize) is undefined behavior.
-        private static readonly ConcurrentDictionary<string, byte> CombinableStarred = new();
+        private static readonly ConcurrentDictionary<string, byte> CombinableStarred = new(SlayerUpgrades.Keys.Select(tag => KeyValuePair.Create(tag, (byte)0)));
         private static readonly ConcurrentDictionary<string, byte> RuneLookup = new();
         /// <summary>
         /// Remaps item tags into one item if they are easily switchable
@@ -6438,6 +6472,12 @@ ORDER BY l.`AuctionId`  DESC;
                 return ("HYPERION", GetPriceForItem("GIANT_FRAGMENT_LASER") * 8); // easily craftable from one into the other
             if (CombinableStarred.ContainsKey(itemGroupTag))
             {
+                if (SlayerUpgrades.TryGetValue(itemGroupTag, out var upgrade))
+                {
+                    var materials = GetPriceForItem(upgrade.fragment) * upgrade.fragments + GetPriceForItem(upgrade.drop) * upgrade.drops;
+                    // same 7/8 discount as fragged dungeon items, some value is lost on craft
+                    return (itemGroupTag[8..], materials * 7 / 8);
+                }
                 // technically neds 8 for crafting but looses the value on craft so using 7
                 var isFrozen = WinterFragmentGroup.Contains(itemGroupTag);
                 var cost = GetPriceForItem(isFrozen ? "WINTER_FRAGMENT" : "LIVID_FRAGMENT") * 7;
