@@ -31,6 +31,12 @@ public interface IAiFinder
     IReadOnlyList<string> ActiveTags { get; }
 
     /// <summary>
+    /// Whether a fast resale at a loss counts as a price. <see cref="AddSale"/> then also needs the quick sales, marked as such by
+    /// their start, and the buyer of every sale. Off, quick sales must not be fed.
+    /// </summary>
+    bool LearnsFromResales { get; }
+
+    /// <summary>
     /// Starts valuing new auctions in the background. Both callbacks run on the finder's own thread.
     /// </summary>
     /// <param name="publish">Receives flips only when publishing is enabled</param>
@@ -82,6 +88,7 @@ public sealed class NoAiFinder(string variant = NoAiFinder.VariantName) : IAiFin
     public bool Active => false;
     public IEnumerable<string> ModelTags => [];
     public IReadOnlyList<string> ActiveTags => [];
+    public bool LearnsFromResales => false;
     public void Start(Action<LowPricedAuction> publish, Func<bool>? pause = null, Action<LowPricedAuction>? onCandidate = null) { }
     public Task AddSale(SaveAuction auction) => Task.CompletedTask;
     public IDisposable BeginReplay(string tag) => NoReplay.Instance;

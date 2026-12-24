@@ -8,6 +8,7 @@ using Coflnet.Sky.Core;
 using Coflnet.Sky.Sniper.Controllers;
 using Coflnet.Sky.Sniper.Models;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -369,6 +370,27 @@ public class AiFinderAdaptersTests
         settings = settings with { Model = settings.Model with { Tags = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "TERMINATOR", "HYPERION" } } };
 
         Adapter(new RecordingModel(trains: true), settings: settings).ActiveTags.Should().Equal("HYPERION", "TERMINATOR");
+    }
+
+    [TestCase(0, false)]
+    [TestCase(1, true)]
+    public void ResalesAreWantedOnlyWithAWeight(float weight, bool expected)
+    {
+        var settings = AiFinderSettings.Defaults(trains: true);
+        settings = settings with { Model = settings.Model with { DownwardResaleWeight = weight } };
+
+        Adapter(new RecordingModel(trains: true), settings: settings).LearnsFromResales.Should().Be(expected);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void TheHistoryIsReadWithBuyersOnlyWhenAsked(bool withBuyers)
+    {
+        using var source = new HypixelSoldAuctionSource(new Coflnet.Sky.Core.HypixelContext(), 1, withBuyers);
+
+        var sql = source.SoldBins(DateTime.UnixEpoch, DateTime.UtcNow, null, 10).ToQueryString();
+
+        sql.Contains("`Bids`").Should().Be(withBuyers);
     }
 
     private static SkyAiFinderAdapter Adapter(RecordingModel model, Func<string, ISoldAuctionSource>? sales = null, AiFinderSettings? settings = null, Func<bool>? costsReady = null, ItemDetails? items = null)
