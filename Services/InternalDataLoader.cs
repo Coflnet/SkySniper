@@ -485,11 +485,25 @@ namespace Coflnet.Sky.Sniper.Services
                 AddHistoricalSoldAuction(item);
             }
             partialCalcService.SetLearningRate(0.01);
+            // after the sniper read the batch: its references store the buyer when there is one
+            await AddBuyers(context, sold, stoppinToken);
             foreach (var item in sold)
                 await partialCalcService.AddSell(item);
 
             if (shouldLog)
                 Console.WriteLine($"Applied batch {batchStart} - {end}");
+        }
+
+        /// <summary>The AI finder tells resales at a loss from snipes by the buyer of the sale before</summary>
+        private async Task AddBuyers(HypixelContext context, List<SaveAuction> sold, CancellationToken stoppingToken)
+        {
+            var tags = aiFinder.ActiveTags;
+            var relevant = sold.Where(a => tags.Contains(a.Tag)).ToDictionary(a => a.Id);
+            if (relevant.Count == 0)
+                return;
+            var ids = relevant.Keys.ToList();
+            foreach (var sale in await context.Auctions.Where(a => ids.Contains(a.Id)).Include(a => a.Bids).AsNoTracking().ToListAsync(stoppingToken))
+                relevant[sale.Id].Bids = sale.Bids;
         }
 
         /// <summary>
@@ -593,14 +607,28 @@ namespace Coflnet.Sky.Sniper.Services
                     if (a.UId % 10 == 0)
                         Console.Write("s");
                     await SaveIfReached(a);
-                    if (listingTime > 2)
-                    {
+                    if (PreparedForAiFinder(a, listingTime, sniper.State >= SniperState.FullyLoaded))
                         await partialCalcService.AddSell(a);
-                    }
                 }
                 backoff.Reset();
             }, stoppingToken, 4), stoppingToken);
             logger.LogInformation("processing sells stopped");
+        }
+
+        /// <summary>
+        /// Whether the AI finder gets a live sale. Quick ones may be snipes and have to be marked by their start, which the feed of ended
+        /// auctions lacks. Before the history is loaded a slow sale can look quick, and the finder keeps the first copy it gets.
+        /// </summary>
+        /// <param name="listingTime">Minutes the auction was listed, 0 also when unknown, -1 for a sale that was seen before</param>
+        internal static bool PreparedForAiFinder(SaveAuction sold, short listingTime, bool historyLoaded)
+        {
+            if (listingTime > 2)
+                return true;
+            if (listingTime < 0 || !historyLoaded)
+                return false;
+            if (sold.Start == default)
+                sold.Start = sold.End; // not earlier: the seller may have bought it seconds before
+            return true;
         }
 
         private async Task ProcessCancelled(CancellationToken stoppingToken)

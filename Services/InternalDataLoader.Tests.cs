@@ -103,6 +103,22 @@ public class InternalDataLoaderTest
         finder.Calls.Should().Equal("begin HYPERION", "end HYPERION");
     }
 
+    /// <summary>A sale without a start counts as slow in the AI finder, so an unmarked snipe would train it as a fair price</summary>
+    [TestCase(3, false, true, false)]
+    [TestCase(3, true, true, false)]
+    [TestCase(2, false, false, false)]
+    [TestCase(2, true, true, true)]
+    [TestCase(0, true, true, true)]
+    [TestCase(-1, true, false, false)]
+    public void QuickSalesReachTheAiFinderMarkedAsQuickOnceTheHistoryIsLoaded(short listingTime, bool historyLoaded, bool expected, bool marked)
+    {
+        var sale = new SaveAuction { End = DateTime.UtcNow };
+
+        InternalDataLoader.PreparedForAiFinder(sale, listingTime, historyLoaded).Should().Be(expected);
+
+        sale.Start.Should().Be(marked ? sale.End : default);
+    }
+
     private static InternalDataLoader Loader(IAiFinder finder)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string>()).Build();

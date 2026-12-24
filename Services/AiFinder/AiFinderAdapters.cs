@@ -102,7 +102,7 @@ public sealed class HypixelSoldAuctionSource : ISoldAuctionSource, IDisposable
             query = query.Where(a => a.End > page.End || a.End == page.End && a.Id > page.Id);
         return query.OrderBy(a => a.End).ThenBy(a => a.Id)
             .Take(limit)
-            .Include(a => a.NbtData).Include(a => a.Enchantments)
+            .Include(a => a.NbtData).Include(a => a.Enchantments).Include(a => a.Bids)
             .AsNoTracking()
             .ToListAsync(cancellationToken);
     }
