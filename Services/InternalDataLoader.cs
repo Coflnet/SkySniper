@@ -494,21 +494,17 @@ namespace Coflnet.Sky.Sniper.Services
                 Console.WriteLine($"Applied batch {batchStart} - {end}");
         }
 
-        /// <summary>Loads the bids of the sales the AI finder learns resales from, nothing when it does not</summary>
-        internal async Task AddBuyers(HypixelContext context, List<SaveAuction> sold, CancellationToken stoppingToken)
+        /// <summary>The AI finder tells resales at a loss from snipes by the buyer of the sale before</summary>
+        private async Task AddBuyers(HypixelContext context, List<SaveAuction> sold, CancellationToken stoppingToken)
         {
-            if (!aiFinder.LearnsFromResales)
-                return;
-            var tags = aiFinder.ActiveTags.ToHashSet();
+            var tags = aiFinder.ActiveTags;
             var relevant = sold.Where(a => tags.Contains(a.Tag)).ToDictionary(a => a.Id);
             if (relevant.Count == 0)
                 return;
-            foreach (var sale in await BidsOf(context, relevant.Keys.ToList()).ToListAsync(stoppingToken))
+            var ids = relevant.Keys.ToList();
+            foreach (var sale in await context.Auctions.Where(a => ids.Contains(a.Id)).Include(a => a.Bids).AsNoTracking().ToListAsync(stoppingToken))
                 relevant[sale.Id].Bids = sale.Bids;
         }
-
-        internal static IQueryable<SaveAuction> BidsOf(HypixelContext context, List<int> auctionIds)
-            => context.Auctions.Where(a => auctionIds.Contains(a.Id)).Include(a => a.Bids).AsNoTracking();
 
         /// <summary>
         /// Older auctions are not relevant because they are outdated
@@ -611,7 +607,7 @@ namespace Coflnet.Sky.Sniper.Services
                     if (a.UId % 10 == 0)
                         Console.Write("s");
                     await SaveIfReached(a);
-                    if (PreparedForAiFinder(a, listingTime, TakesQuickSales))
+                    if (PreparedForAiFinder(a, listingTime, sniper.State >= SniperState.FullyLoaded))
                         await partialCalcService.AddSell(a);
                 }
                 backoff.Reset();
@@ -620,24 +616,18 @@ namespace Coflnet.Sky.Sniper.Services
         }
 
         /// <summary>
-        /// Not before the history is loaded: until then slow sales of unseen listings have no listing time either, and the AI finder
-        /// keeps the first copy of a sale, so it would never take the right one from the history
-        /// </summary>
-        private bool TakesQuickSales => aiFinder.LearnsFromResales && sniper.State >= SniperState.FullyLoaded;
-
-        /// <summary>
-        /// Whether the AI finder gets a live sale. A quick one may be a snipe, so it only gets it when it can tell resales at a loss
-        /// from those. The feed of ended auctions has no start and the finder takes such a sale for a slow one, so it is set here.
+        /// Whether the AI finder gets a live sale. Quick ones may be snipes and have to be marked by their start, which the feed of ended
+        /// auctions lacks. Before the history is loaded a slow sale can look quick, and the finder keeps the first copy it gets.
         /// </summary>
         /// <param name="listingTime">Minutes the auction was listed, 0 also when unknown, -1 for a sale that was seen before</param>
-        internal static bool PreparedForAiFinder(SaveAuction sold, short listingTime, bool takesQuickSales)
+        internal static bool PreparedForAiFinder(SaveAuction sold, short listingTime, bool historyLoaded)
         {
             if (listingTime > 2)
                 return true;
-            if (listingTime < 0 || !takesQuickSales)
+            if (listingTime < 0 || !historyLoaded)
                 return false;
             if (sold.Start == default)
-                sold.Start = sold.End - TimeSpan.FromMinutes(1);
+                sold.Start = sold.End; // not earlier: the seller may have bought it seconds before
             return true;
         }
 

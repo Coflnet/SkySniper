@@ -7,7 +7,6 @@ using Coflnet.Sky.Sniper.Models;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using AwesomeAssertions;
@@ -104,56 +103,20 @@ public class InternalDataLoaderTest
         finder.Calls.Should().Equal("begin HYPERION", "end HYPERION");
     }
 
-    [TestCase(3, false, true)]
-    [TestCase(2, false, false)]
-    [TestCase(0, false, false)]
-    [TestCase(-1, false, false)]
-    [TestCase(3, true, true)]
-    [TestCase(2, true, true)]
-    [TestCase(0, true, true)]
-    [TestCase(-1, true, false)]
-    public void QuickSalesReachTheAiFinderOnlyWhenItTakesThem(short listingTime, bool takesQuickSales, bool expected)
+    /// <summary>A sale without a start counts as slow in the AI finder, so an unmarked snipe would train it as a fair price</summary>
+    [TestCase(3, false, true, false)]
+    [TestCase(3, true, true, false)]
+    [TestCase(2, false, false, false)]
+    [TestCase(2, true, true, true)]
+    [TestCase(0, true, true, true)]
+    [TestCase(-1, true, false, false)]
+    public void QuickSalesReachTheAiFinderMarkedAsQuickOnceTheHistoryIsLoaded(short listingTime, bool historyLoaded, bool expected, bool marked)
     {
-        InternalDataLoader.PreparedForAiFinder(new SaveAuction { End = DateTime.UtcNow }, listingTime, takesQuickSales).Should().Be(expected);
-    }
+        var sale = new SaveAuction { End = DateTime.UtcNow };
 
-    /// <summary>Ended auctions come without a start, which the AI finder reads as listed long ago: every snipe would train it as a fair price</summary>
-    [Test]
-    public void AQuickSaleWithoutAStartIsMarkedAsQuick()
-    {
-        var end = new DateTime(2026, 12, 24, 12, 0, 0, DateTimeKind.Utc);
-        var ended = new SaveAuction { End = end };
-        var withStart = new SaveAuction { End = end, Start = end.AddSeconds(-90) };
-        var slow = new SaveAuction { End = end };
+        InternalDataLoader.PreparedForAiFinder(sale, listingTime, historyLoaded).Should().Be(expected);
 
-        InternalDataLoader.PreparedForAiFinder(ended, 2, takesQuickSales: true);
-        InternalDataLoader.PreparedForAiFinder(withStart, 2, takesQuickSales: true);
-        InternalDataLoader.PreparedForAiFinder(slow, 30, takesQuickSales: true);
-
-        (ended.End - ended.Start).Should().Be(TimeSpan.FromMinutes(1));
-        withStart.Start.Should().Be(end.AddSeconds(-90));
-        slow.Start.Should().Be(default);
-    }
-
-    /// <summary>Without a context a query would throw</summary>
-    [TestCase(false, "HYPERION")]
-    [TestCase(true, "DIRT")]
-    public async Task BuyersAreOnlyLoadedForItemsTheAiFinderLearnsResalesOf(bool learnsFromResales, string tag)
-    {
-        var loader = Loader(new RecordingAiFinder("HYPERION") { LearnsFromResales = learnsFromResales });
-        var sale = new SaveAuction { Id = 1, Tag = tag };
-
-        await loader.AddBuyers(null, [sale], CancellationToken.None);
-
-        sale.Bids.Should().BeNullOrEmpty();
-    }
-
-    [Test]
-    public void BuyersAreLoadedForTheGivenSales()
-    {
-        using var context = new HypixelContext();
-
-        InternalDataLoader.BidsOf(context, [1, 2]).ToQueryString().Should().Contain("`Bids`");
+        sale.Start.Should().Be(marked ? sale.End : default);
     }
 
     private static InternalDataLoader Loader(IAiFinder finder)
@@ -169,7 +132,6 @@ internal sealed class RecordingAiFinder(params string[] tags) : IAiFinder
     public List<string> Calls { get; } = new();
     public string FailingTag { get; init; }
     public bool FailToBegin { get; init; }
-    public bool LearnsFromResales { get; init; }
     public AiEstimate Estimated { get; set; }
     public Action<LowPricedAuction> Publish { get; private set; }
     public Action<LowPricedAuction> OnCandidate { get; private set; }

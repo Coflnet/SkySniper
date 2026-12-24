@@ -88,29 +88,23 @@ public sealed class HypixelSoldAuctionSource : ISoldAuctionSource, IDisposable
 {
     private readonly HypixelContext context;
     private readonly int itemId;
-    private readonly bool withBuyers;
 
-    /// <param name="withBuyers">Also load the bids, which name the buyer</param>
-    public HypixelSoldAuctionSource(HypixelContext context, int itemId, bool withBuyers = false)
+    public HypixelSoldAuctionSource(HypixelContext context, int itemId)
     {
         this.context = context;
         this.itemId = itemId;
-        this.withBuyers = withBuyers;
     }
 
     public Task<List<SaveAuction>> LoadSoldBins(string tag, DateTime start, DateTime end, SoldPageStart? after, int limit, CancellationToken cancellationToken)
-        => SoldBins(start, end, after, limit).ToListAsync(cancellationToken);
-
-    internal IQueryable<SaveAuction> SoldBins(DateTime start, DateTime end, SoldPageStart? after, int limit)
     {
         var query = context.Auctions.Where(a => a.End >= start && a.End < end && a.Bin && a.HighestBidAmount > 0 && itemId == a.ItemId);
-        if (after is { } last)
-            query = query.Where(a => a.End > last.End || a.End == last.End && a.Id > last.Id);
-        var page = query.OrderBy(a => a.End).ThenBy(a => a.Id)
+        if (after is { } page)
+            query = query.Where(a => a.End > page.End || a.End == page.End && a.Id > page.Id);
+        return query.OrderBy(a => a.End).ThenBy(a => a.Id)
             .Take(limit)
-            .Include(a => a.NbtData).Include(a => a.Enchantments)
-            .AsNoTracking();
-        return withBuyers ? page.Include(a => a.Bids) : page;
+            .Include(a => a.NbtData).Include(a => a.Enchantments).Include(a => a.Bids)
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
     }
 
     public void Dispose() => context.Dispose();

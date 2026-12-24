@@ -55,7 +55,7 @@ public sealed class SkyAiFinderAdapter : IAiFinder, IDisposable
         worker = new AiFlipWorker(publishFlips ? flipFinder.Check : CheckWithoutPublishing,
             tag => this.costsReady() && model.IsRelevantItem(tag), logger, settings.Worker);
         this.itemDetails = itemDetails;
-        this.soldAuctions = soldAuctions ?? DatabaseSales(itemDetails, LearnsFromResales);
+        this.soldAuctions = soldAuctions ?? DatabaseSales(itemDetails);
 
         LowPricedAuction? CheckWithoutPublishing(SaveAuction auction)
         {
@@ -66,8 +66,8 @@ public sealed class SkyAiFinderAdapter : IAiFinder, IDisposable
         }
     }
 
-    private static Func<string, ISoldAuctionSource>? DatabaseSales(ItemDetails? itemDetails, bool withBuyers)
-        => itemDetails == null ? null : tag => new HypixelSoldAuctionSource(new HypixelContext(), itemDetails.GetItemIdForTag(tag), withBuyers);
+    private static Func<string, ISoldAuctionSource>? DatabaseSales(ItemDetails? itemDetails)
+        => itemDetails == null ? null : tag => new HypixelSoldAuctionSource(new HypixelContext(), itemDetails.GetItemIdForTag(tag));
 
     public static string VariantName => "SkyAIFinder " + typeof(AiFlipFinder).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
 
@@ -78,8 +78,6 @@ public sealed class SkyAiFinderAdapter : IAiFinder, IDisposable
     public IEnumerable<string> ModelTags => model.GetModelStats().Keys;
 
     public IReadOnlyList<string> ActiveTags => settings.Model.ActiveTags.Order(StringComparer.Ordinal).ToList();
-
-    public bool LearnsFromResales => settings.Model.DownwardResaleWeight > 0;
 
     public void Start(Action<LowPricedAuction> publish, Func<bool>? pause = null, Action<LowPricedAuction>? onCandidate = null)
     {
