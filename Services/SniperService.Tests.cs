@@ -2178,6 +2178,16 @@ namespace Coflnet.Sky.Sniper
             Assert.That($"{tier} -> RARE ({epic.HighestBidAmount * 0.9 - targetEstimate})", Is.EqualTo(estimate.AdditionalProps["tierVal"]));
         }
         [Test]
+        public void CriticalSevenIsValuedByPointyEye()
+        {
+            // SkyBlock 0.28 replaced the Critical VII book by an item that upgrades Critical VI
+            SetBazaarPrice("ENCHANTMENT_CRITICAL_1", 100);
+            SetBazaarPrice("ENCHANTMENT_CRITICAL_6", 110_000);
+            SetBazaarPrice("POINTY_EYE", 25_700_000);
+            var value = service.ComparisonValue([new Models.Enchant { Type = Enchantment.EnchantmentType.critical, Lvl = 7 }], null, "HYPERION", null).Single().Value;
+            Assert.That(value, Is.EqualTo(25_810_000));
+        }
+        [Test]
         public void PartiallyAddsEnchants()
         {
             highestValAuction.FlatenedNBT = new();
