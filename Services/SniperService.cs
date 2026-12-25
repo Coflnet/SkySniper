@@ -3405,11 +3405,13 @@ ORDER BY l.`AuctionId`  DESC;
 
         /// <summary>
         /// True when the key holds a component that can not be bought and applied to a clean item: an enchant that
-        /// only levels up through use (only its level 1 book exists) or an enchant without a known book price.
+        /// only levels up through use (only its level 1 book exists), an enchant without a known book price or the
+        /// floor of a dungeon drop with the best stat boost.
         /// </summary>
         internal static bool HasNonCraftableComponent(KeyWithValueBreakdown key)
         {
-            return HasUsageLeveledEnchant(key.Key.Enchants) || HasUnpricedEnchant(key.ValueBreakdown);
+            return HasUsageLeveledEnchant(key.Key.Enchants) || HasUnpricedEnchant(key.ValueBreakdown)
+                || ModifierValue(key.Key.Modifiers, "item_tier") != null && ModifierValue(key.Key.Modifiers, "baseStatBoost") != null;
         }
 
         private static bool HasUsageLeveledEnchant(IReadOnlyList<Enchant> enchants)
