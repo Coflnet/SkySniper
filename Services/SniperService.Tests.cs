@@ -3786,6 +3786,29 @@ namespace Coflnet.Sky.Sniper
             Assert.That(40_000_000 + 7 * 20_000, Is.EqualTo(price.Median));
         }
 
+        [TestCase("TERMINATOR", "VOIDGLOOM_FRAGMENT", 18, "NULL_OVOID", 128)]
+        [TestCase("ANNIHILATION_CLOAK", "INFERNO_FRAGMENT", 20, "MOLTEN_POWDER", 128)]
+        [TestCase("REAPER_MASK", "REVENANT_FRAGMENT", 4, "REVENANT_VISCERA", 32)]
+        [TestCase("PRIMORDIAL_BOOTS", "TARANTULA_FRAGMENT", 4, "TARANTULA_SILK", 32)]
+        [TestCase("POOCH_SWORD", "SVEN_FRAGMENT", 18, "GOLDEN_TOOTH", 128)]
+        public void SlayerUpgradeIsValuedWithItsOwnMaterials(string tag, string fragment, int fragments, string drop, int drops)
+        {
+            highestValAuction.Tag = tag;
+            highestValAuction.FlatenedNBT = new();
+            highestValAuction.HighestBidAmount = 400_000_000;
+            AddVolume(highestValAuction);
+            SetBazaarPrice("LIVID_FRAGMENT", 300_000);
+            SetBazaarPrice(fragment, 3_500_000);
+            SetBazaarPrice(drop, 170_000);
+            var upgraded = Dupplicate(highestValAuction);
+            upgraded.Tag = "STARRED_" + tag;
+
+            var price = service.GetPrice(upgraded);
+
+            var materials = 3_500_000L * fragments + 170_000L * drops;
+            Assert.That(price.Median, Is.EqualTo(400_000_000 + materials * 7 / 8));
+        }
+
         [TestCase("STARRED_BONE_NECKLACE", "LIVID_FRAGMENT", 7_890_000, true)]
         [TestCase("STARRED_BONE_NECKLACE", "LIVID_FRAGMENT", 8_700_000, true)]
         [TestCase("STARRED_BONE_NECKLACE", "LIVID_FRAGMENT", 9_100_000, false)]
