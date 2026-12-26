@@ -3788,7 +3788,7 @@ namespace Coflnet.Sky.Sniper
 
         [TestCase("TERMINATOR", "VOIDGLOOM_FRAGMENT", 18, "NULL_OVOID", 128)]
         [TestCase("ANNIHILATION_CLOAK", "INFERNO_FRAGMENT", 20, "MOLTEN_POWDER", 128)]
-        [TestCase("REAPER_MASK", "REVENANT_FRAGMENT", 12, "REVENANT_VISCERA", 64)]
+        [TestCase("REAPER_MASK", "REVENANT_FRAGMENT", 4, "REVENANT_VISCERA", 32)]
         [TestCase("PRIMORDIAL_BOOTS", "TARANTULA_FRAGMENT", 4, "TARANTULA_SILK", 32)]
         [TestCase("POOCH_SWORD", "SVEN_FRAGMENT", 18, "GOLDEN_TOOTH", 128)]
         public void SlayerUpgradeIsValuedWithItsOwnMaterials(string tag, string fragment, int fragments, string drop, int drops)
