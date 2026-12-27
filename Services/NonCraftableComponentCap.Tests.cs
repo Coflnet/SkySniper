@@ -122,6 +122,23 @@ public class NonCraftableComponentCapTests
         bucket.Price.Should().Be(22_000_000, "the lower quartile of the eight references, above the 14M component sum");
     }
 
+    /// <summary>
+    /// The floor a dungeon drop comes from can not be added to another item, so its fixed value is only an estimate.
+    /// </summary>
+    [Test]
+    public void DungeonFloorDropIsCappedAtLowerQuartileOfReferences()
+    {
+        var service = CreateService(new Fixture { Day = 1000, Bazaar = WithBookTable() });
+        var key = new AuctionKey(new(), ItemReferences.Reforge.Any,
+            new List<KeyValuePair<string, string>> { new("baseStatBoost", "50"), new("item_tier", "10") }, Tier.LEGENDARY, 1);
+        var bucket = AddBucket(service, "SKELETON_MASTER_CHESTPLATE", key,
+            BucketWithReferences(1000, 99_000_000, 100_000_000, 105_000_000, 110_000_000, 112_000_000, 115_000_000, 118_000_000, 120_000_000));
+
+        service.RefreshLookup("SKELETON_MASTER_CHESTPLATE");
+
+        bucket.Price.Should().Be(100_000_000, "the lower quartile of the eight references, above the 39M component sum");
+    }
+
     [Test]
     public void PartialBazaarKeepsCraftCostCap()
     {
