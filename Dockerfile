@@ -2,7 +2,7 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /build
 ARG CACHEBUST=20261025
-RUN git init dev && git -C dev remote add origin https://github.com/Coflnet/HypixelSkyblock.git && git -C dev fetch --depth=1 origin 259bf8354fc8c9007264433a1214bacba8df9516 && git -C dev checkout --detach FETCH_HEAD
+RUN git init dev && git -C dev remote add origin https://github.com/Coflnet/HypixelSkyblock.git && git -C dev fetch --depth=1 origin c2c198cad43bdf5cbae7e7f2efff70b72f990c92 && git -C dev checkout --detach FETCH_HEAD
 # The AI finder lives in the private repository SkyAIFinder and is built from source next to this one, pinned like the core.
 # It is fetched only when the BuildKit secret "skyaifinder_token" holds a read-only deploy key of that repository (the OpenSSH
 # private key, base64 on one line):
