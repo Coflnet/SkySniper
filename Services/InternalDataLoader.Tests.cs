@@ -7,6 +7,7 @@ using Coflnet.Sky.Sniper.Models;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using AwesomeAssertions;
@@ -27,6 +28,14 @@ public class InternalDataLoaderTest
         }
         Assert.That(!loader.ShouldAuctionBeIncluded(new SaveAuction() { End = DateTime.UtcNow - TimeSpan.FromDays(10) }, references));
         Assert.That(loader.ShouldAuctionBeIncluded(new SaveAuction() { End = DateTime.UtcNow - TimeSpan.FromDays(1) }, references));
+    }
+
+    [Test]
+    public void PastSalesAreLoadedWithTheirBuyer()
+    {
+        using var context = new HypixelContext();
+
+        InternalDataLoader.SoldAuctions(context).AsSingleQuery().ToQueryString().Should().Contain("`Bidder`");
     }
 
     /// <summary>Listeners that stand down while new auctions are processed see each batch as in flight until it finished</summary>

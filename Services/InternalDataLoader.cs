@@ -296,9 +296,8 @@ namespace Coflnet.Sky.Sniper.Services
 
                 using (var context = new HypixelContext())
                 {
-                    var sold = context.Auctions.Include(a => a.NbtData).Include(a => a.Enchantments)
-                                        .Where(a => a.Id > topId + 4_900_000 && a.End < DateTime.UtcNow && a.Bin == true && a.HighestBidAmount > 0)
-                                        .AsNoTracking()
+                    var sold = SoldAuctions(context)
+                                        .Where(a => a.Id > topId + 4_900_000 && a.End < DateTime.UtcNow)
                                         .AsAsyncEnumerable();
                     var count = 0;
                     await foreach (var item in sold)
@@ -474,9 +473,8 @@ namespace Coflnet.Sky.Sniper.Services
             var shouldLog = (batchStart % batchSize) % 10 == 1;
             if (shouldLog)
                 Console.WriteLine($"Start Loading batch {batchStart} - {end}");
-            var sold = await context.Auctions.Include(a => a.NbtData).Include(a => a.Enchantments)
-                                    .Where(a => a.Id > batchStart && a.Id < end && a.Bin && a.HighestBidAmount > 0)
-                                    .AsNoTracking()
+            var sold = await SoldAuctions(context)
+                                    .Where(a => a.Id > batchStart && a.Id < end)
                                     .ToListAsync(stoppinToken);
             if (shouldLog)
                 Console.WriteLine($"Loaded batch {batchStart} - {end}");
@@ -485,8 +483,6 @@ namespace Coflnet.Sky.Sniper.Services
                 AddHistoricalSoldAuction(item);
             }
             partialCalcService.SetLearningRate(0.01);
-            // after the sniper read the batch: its references store the buyer when there is one
-            await AddBuyers(context, sold, stoppinToken);
             foreach (var item in sold)
                 await partialCalcService.AddSell(item);
 
@@ -494,16 +490,16 @@ namespace Coflnet.Sky.Sniper.Services
                 Console.WriteLine($"Applied batch {batchStart} - {end}");
         }
 
-        /// <summary>The AI finder tells resales at a loss from snipes by the buyer of the sale before</summary>
-        private async Task AddBuyers(HypixelContext context, List<SaveAuction> sold, CancellationToken stoppingToken)
+        /// <summary>
+        /// Sold BIN auctions with their bids: the bid holds the buyer. References without a buyer each count as a separate
+        /// buyer in the manipulation filter and are ignored by the rules that need known buyers.
+        /// Split, because one query for two collections makes the database sort all rows including the nbt data.
+        /// </summary>
+        internal static IQueryable<SaveAuction> SoldAuctions(HypixelContext context)
         {
-            var tags = aiFinder.ActiveTags;
-            var relevant = sold.Where(a => tags.Contains(a.Tag)).ToDictionary(a => a.Id);
-            if (relevant.Count == 0)
-                return;
-            var ids = relevant.Keys.ToList();
-            foreach (var sale in await context.Auctions.Where(a => ids.Contains(a.Id)).Include(a => a.Bids).AsNoTracking().ToListAsync(stoppingToken))
-                relevant[sale.Id].Bids = sale.Bids;
+            return context.Auctions.Include(a => a.NbtData).Include(a => a.Enchantments).Include(a => a.Bids)
+                .Where(a => a.Bin && a.HighestBidAmount > 0)
+                .AsNoTracking().AsSplitQuery();
         }
 
         /// <summary>
