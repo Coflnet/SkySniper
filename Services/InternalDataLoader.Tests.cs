@@ -3,11 +3,14 @@ using Coflnet.Sky.Core;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Data.Common;
 using Coflnet.Sky.Sniper.Models;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using AwesomeAssertions;
@@ -30,12 +33,52 @@ public class InternalDataLoaderTest
         Assert.That(loader.ShouldAuctionBeIncluded(new SaveAuction() { End = DateTime.UtcNow - TimeSpan.FromDays(1) }, references));
     }
 
+    /// <summary>The loader needs several queries, a sale made between them must not shift the data of the others</summary>
     [Test]
-    public void PastSalesAreLoadedWithTheirBuyer()
+    public async Task PastSalesKeepTheirDataWhenAnotherAuctionSellsWhileLoading()
     {
-        using var context = new HypixelContext();
+        using var connection = new SqliteConnection("DataSource=:memory:");
+        connection.Open();
+        connection.CreateCollation("ascii_bin", string.CompareOrdinal); // the MySQL collation of one column
+        var options = new DbContextOptionsBuilder<HypixelContext>().UseSqlite(connection);
+        using var writer = new HypixelContext(options.Options);
+        writer.Database.ExecuteSqlRaw(writer.Database.GenerateCreateScript().Replace("MEDIUMINT(9)", "INTEGER")); // SQLite only counts up INTEGER keys
+        writer.Auctions.AddRange(Sale(2), Sale(3));
+        writer.SaveChanges();
+        using var context = new HypixelContext(options.AddInterceptors(new BeforeSecondQuery(() =>
+        {
+            writer.Auctions.Add(Sale(1));
+            writer.SaveChanges();
+        })).Options);
 
-        InternalDataLoader.SoldAuctions(context).AsSingleQuery().ToQueryString().Should().Contain("`Bidder`");
+        var sold = await InternalDataLoader.LoadSold(context.Auctions);
+
+        sold.Select(s => (s.Id, s.Bids.Single().Bidder, s.Enchantments.Single().Level))
+            .Should().BeEquivalentTo([(2, "buyer2", (byte)2), (3, "buyer3", (byte)3)]);
+    }
+
+    private static SaveAuction Sale(int id) => new()
+    {
+        Id = id,
+        UId = id,
+        Uuid = id.ToString(),
+        Bin = true,
+        HighestBidAmount = 1000,
+        Bids = [new() { Bidder = "buyer" + id, Amount = 1000 }],
+        Enchantments = [new(Enchantment.EnchantmentType.sharpness, (byte)id)]
+    };
+
+    private class BeforeSecondQuery(Action action) : DbCommandInterceptor
+    {
+        private int queries;
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (++queries == 2)
+                action();
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
     }
 
     /// <summary>Listeners that stand down while new auctions are processed see each batch as in flight until it finished</summary>
