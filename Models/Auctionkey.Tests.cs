@@ -260,6 +260,7 @@ public class AuctionkeyTests
     /// <summary>The first parse fills the modifier value cache, later ones are served from it; both have to give the same key</summary>
     [TestCase("COMBAT_0,SAPPHIRE_0", "COMBAT_0")]
     [TestCase("SAPPHIRE_0", null)]
+    [TestCase("JASPER_0,COMBAT_0", "JASPER_0,COMBAT_0")]
     public async Task UnavailableSlotsAreRemovedOnEveryParse(string unlocked, string expected)
     {
         await itemService.GetItemsAsync();

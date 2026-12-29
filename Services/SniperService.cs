@@ -5243,8 +5243,12 @@ ORDER BY l.`AuctionId`  DESC;
             var (costs, unavailable) = itemService.GetSlotCostSync(tag, [], present);
             if (unavailable.Count == 0 && !costs.Any())
                 return slots; // not cached, the items may not be loaded yet
-            var available = present.Except(unavailable).OrderBy(s => s).ToList();
-            var result = available.Count == 0 ? Ignore : new(slots.Key, string.Join(",", available));
+            var result = slots;
+            if (unavailable.Count > 0)
+            {
+                var available = present.Except(unavailable).OrderBy(s => s).ToList();
+                result = available.Count == 0 ? Ignore : new(slots.Key, string.Join(",", available));
+            }
             AvailableSlotsLookup[(tag, slots.Value)] = result;
             return result;
         }

@@ -296,7 +296,7 @@ namespace Coflnet.Sky.Sniper.Services
 
                 using (var context = new HypixelContext())
                 {
-                    var sold = await LoadSold(context.Auctions.Where(a => a.Id > topId + 4_900_000 && a.End < DateTime.UtcNow));
+                    var sold = await LoadSold(context.Auctions.Where(a => a.Id > topId + 4_900_000 && a.End < DateTime.UtcNow), stoppingToken);
                     foreach (var item in sold)
                     {
                         sniper.AddSoldItem(item, true);
@@ -490,7 +490,7 @@ namespace Coflnet.Sky.Sniper.Services
         /// The bids are matched by id: including them makes the database sort all rows with their nbt data, and in a split query
         /// a sale made between the queries leaves all later ones without enchantments or bids.
         /// </summary>
-        internal static async Task<List<SaveAuction>> LoadSold(IQueryable<SaveAuction> auctions, CancellationToken stoppingToken = default)
+        internal static async Task<List<SaveAuction>> LoadSold(IQueryable<SaveAuction> auctions, CancellationToken stoppingToken)
         {
             var query = auctions.Where(a => a.Bin && a.HighestBidAmount > 0).AsNoTracking();
             var sold = await query.Include(a => a.NbtData).Include(a => a.Enchantments).ToListAsync(stoppingToken);

@@ -43,28 +43,38 @@ public class InternalDataLoaderTest
         var options = new DbContextOptionsBuilder<HypixelContext>().UseSqlite(connection);
         using var writer = new HypixelContext(options.Options);
         writer.Database.ExecuteSqlRaw(writer.Database.GenerateCreateScript().Replace("MEDIUMINT(9)", "INTEGER")); // SQLite only counts up INTEGER keys
-        writer.Auctions.AddRange(Sale(2), Sale(3));
+        const string buyer = "1abc0000000000000000000000000000";
+        const string other = "2def0000000000000000000000000000";
+        writer.Auctions.AddRange(Sale(2, buyer), Sale(3, other), Sale(4, buyer));
         writer.SaveChanges();
         using var context = new HypixelContext(options.AddInterceptors(new BeforeSecondQuery(() =>
         {
-            writer.Auctions.Add(Sale(1));
+            writer.Auctions.Add(Sale(1, other));
             writer.SaveChanges();
         })).Options);
 
-        var sold = await InternalDataLoader.LoadSold(context.Auctions);
+        var sold = await InternalDataLoader.LoadSold(context.Auctions, CancellationToken.None);
 
         sold.Select(s => (s.Id, s.Bids.Single().Bidder, s.Enchantments.Single().Level))
-            .Should().BeEquivalentTo([(2, "buyer2", (byte)2), (3, "buyer3", (byte)3)]);
+            .Should().BeEquivalentTo([(2, buyer, (byte)2), (3, other, (byte)3), (4, buyer, (byte)4)]);
+
+        var sniper = new SniperService(null, null, NullLogger<SniperService>.Instance, null);
+        var bucket = new ReferenceAuctions();
+        foreach (var sale in sold)
+            sniper.AddAuctionToBucket(sale, true, bucket);
+        SniperService.ApplyAntiMarketManipulation(bucket).Select(r => r.Buyer)
+            .Should().BeEquivalentTo([(short)0x1abc, (short)0x2def]);
     }
 
-    private static SaveAuction Sale(int id) => new()
+    private static SaveAuction Sale(int id, string buyer) => new()
     {
         Id = id,
         UId = id,
+        SellerId = id,
         Uuid = id.ToString(),
         Bin = true,
         HighestBidAmount = 1000,
-        Bids = [new() { Bidder = "buyer" + id, Amount = 1000 }],
+        Bids = [new() { Bidder = buyer, Amount = 1000 }],
         Enchantments = [new(Enchantment.EnchantmentType.sharpness, (byte)id)]
     };
 
