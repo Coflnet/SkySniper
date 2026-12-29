@@ -5016,7 +5016,8 @@ ORDER BY l.`AuctionId`  DESC;
                     var gemKey = mapper.GetItemKeyForGem(item, auction.FlatenedNBT);
                     if (BazaarPrices.TryGetValue(gemKey, out var price))
                     {
-                        valueSubstracted += (long)price; // no removal cost because this is just add
+                        var removedValue = GetRemovedGemValue(auction.Tag, item, (long)price);
+                        valueSubstracted += removedValue == 0 ? 0 : removedValue + 500_000; // no removal cost because this is just add
                         modifiers.Remove(item);
                     }
                 }
@@ -6430,6 +6431,25 @@ ORDER BY l.`AuctionId`  DESC;
         }
 
         public static readonly HashSet<string> HyperionGroup = new() { "SCYLLA", "VALKYRIE", "NECRON_BLADE", "ASTRAEA" };
+        /// <summary>
+        /// The gem slot only one form of the wither blades and armor has, with the fragment that converts to that form.
+        /// 8 are needed per conversion, see https://hypixelskyblock.minecraft.wiki/w/Precursor_Relic
+        /// </summary>
+        private static readonly Dictionary<string, string> WitherSlotFragments = new()
+        {
+            { "SAPPHIRE_0", "GIANT_FRAGMENT_LASER" },
+            { "JASPER_0", "GIANT_FRAGMENT_DIAMOND" },
+            { "DEFENSIVE_0", "GIANT_FRAGMENT_BOULDER" },
+            { "COMBAT_1", "GIANT_FRAGMENT_BIGFOOT" }
+        };
+        private static readonly Dictionary<string, string> WitherFormFragments = new (string blade, string armor, string fragment)[]
+        {
+            ("HYPERION", "WISE_WITHER", "GIANT_FRAGMENT_LASER"),
+            ("VALKYRIE", "POWER_WITHER", "GIANT_FRAGMENT_DIAMOND"),
+            ("ASTRAEA", "TANK_WITHER", "GIANT_FRAGMENT_BOULDER"),
+            ("SCYLLA", "SPEED_WITHER", "GIANT_FRAGMENT_BIGFOOT")
+        }.SelectMany(f => new[] { f.blade, $"{f.armor}_HELMET", $"{f.armor}_CHESTPLATE", $"{f.armor}_LEGGINGS", $"{f.armor}_BOOTS" }
+            .Select(tag => KeyValuePair.Create(tag, f.fragment))).ToDictionary();
         public static readonly HashSet<string> WinterFragmentGroup = new() { "STARRED_GLACIAL_SCYTHE", "STARRED_ICE_SPRAY_WAND", "STARRED_YETI_SWORD" };
         /// <summary>
         /// Upgrade recipes using slayer fragments, these share the STARRED_ prefix with fragged dungeon items
@@ -6872,10 +6892,28 @@ ORDER BY l.`AuctionId`  DESC;
                 if (!BazaarPrices.TryGetValue(gemkey, out var gemLookup))
                     continue;
 
-                gemValue += (long)gemLookup - (item.Value == "PERFECT" ? 500_000 : 100_000);
+                gemValue += GetRemovedGemValue(auction.Tag, item, (long)gemLookup);
             }
 
             return gemValue;
+        }
+
+        /// <summary>
+        /// What is left of the price of a gem after taking it out of the item.
+        /// Gems stay in their slot when a wither blade or armor piece is converted to a form without that slot.
+        /// Taking them out needs a conversion to the form that has it, and another one to get the valued item back.
+        /// </summary>
+        private long GetRemovedGemValue(string tag, KeyValuePair<string, string> gem, long price)
+        {
+            var value = price - (gem.Value == "PERFECT" ? 500_000 : 100_000);
+            if (tag == null || !WitherSlotFragments.TryGetValue(gem.Key, out var slotFragment)
+                || !WitherFormFragments.TryGetValue(tag, out var ownFragment) || slotFragment == ownFragment)
+                return value;
+            var slotFragmentPrice = GetPriceForItem(slotFragment);
+            var ownFragmentPrice = GetPriceForItem(ownFragment);
+            if (slotFragmentPrice == 0 || ownFragmentPrice == 0)
+                return 0; // cost unknown
+            return Math.Max(0, value - 8 * (slotFragmentPrice + ownFragmentPrice));
         }
 
         private bool FindFlip(SaveAuction auction,

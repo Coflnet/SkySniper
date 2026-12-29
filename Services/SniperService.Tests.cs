@@ -598,6 +598,41 @@ namespace Coflnet.Sky.Sniper
             actualPrice.Should().Be(85_000_000);
         }
 
+        // prices from the bazaar on 2026-12-28, a conversion takes 8 fragments of the target form
+        [TestCase("HYPERION", "SAPPHIRE_0", "PERFECT", 16_500_000)] // own slot, just taken out
+        [TestCase("HYPERION", "COMBAT_1", "PERFECT", 1_600_000)] // to Scylla and back
+        [TestCase("SCYLLA", "SAPPHIRE_0", "PERFECT", 1_600_000)]
+        [TestCase("HYPERION", "JASPER_0", "PERFECT", 0)] // to Valkyrie and back costs more than the gem
+        [TestCase("SPEED_WITHER_BOOTS", "DEFENSIVE_0", "FLAWLESS", 2_180_000)]
+        [TestCase("POWER_WITHER_CHESTPLATE", "SAPPHIRE_0", "FLAWLESS", 0)]
+        [TestCase("SHADOW_ASSASSIN_CHESTPLATE", "SAPPHIRE_0", "PERFECT", 16_500_000)] // not convertible
+        [TestCase(null, "JASPER_0", "PERFECT", 16_500_000)]
+        [TestCase("HYPERION", "COMBAT_1", "PERFECT", 0, 0)] // conversion price not known yet
+        public void GemInSlotOfOtherFormIsWorthWhatIsLeftAfterConverting(string tag, string slot, string quality, long expected, int laserPrice = 1_812_500)
+        {
+            SetBazaarPrice("PERFECT_JASPER_GEM", 17_000_000);
+            SetBazaarPrice("PERFECT_SAPPHIRE_GEM", 17_000_000);
+            SetBazaarPrice("FLAWLESS_SAPPHIRE_GEM", 3_000_000);
+            SetBazaarPrice("FLAWLESS_JASPER_GEM", 3_000_000);
+            if (laserPrice > 0)
+                SetBazaarPrice("GIANT_FRAGMENT_LASER", laserPrice);
+            SetBazaarPrice("GIANT_FRAGMENT_DIAMOND", 1_000_000);
+            SetBazaarPrice("GIANT_FRAGMENT_BIGFOOT", 50_000);
+            SetBazaarPrice("GIANT_FRAGMENT_BOULDER", 40_000);
+            var auction = new SaveAuction()
+            {
+                Tag = tag,
+                Tier = Tier.LEGENDARY,
+                FlatenedNBT = new() { { slot, quality }, { slot + "_gem", "JASPER" } }
+            };
+
+            var key = service.KeyFromSaveAuction(auction);
+
+            service.GetGemValue(auction, key).Should().Be(expected);
+            if (quality == "PERFECT") // sales are reduced by the same value, only without the removal cost
+                key.ValueSubstract.Should().Be(expected == 0 ? 0 : expected + 500_000);
+        }
+
         /// <summary>
         /// Same uuid with very high profit percent is probably a bait, so we ignore it after the first listing
         /// </summary>
