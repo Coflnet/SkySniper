@@ -3969,6 +3969,42 @@ namespace Coflnet.Sky.Sniper
         }
 
         [Test]
+        public void FivePerfectGemsRestoreBothListingPrices()
+        {
+            highestValAuction.Tag = "DIVAN_LEGGINGS";
+            highestValAuction.FlatenedNBT = new[] { "AMBER_0", "AMBER_1", "JADE_0", "JADE_1", "TOPAZ_0" }
+                .ToDictionary(slot => slot, _ => "PERFECT");
+            foreach (var gem in new[] { "AMBER", "JADE", "TOPAZ" })
+                SetBazaarPrice($"PERFECT_{gem}_GEM", 10_000_000);
+
+            var lowest = Listing(highestValAuction, 150_000_000);
+            var second = Listing(highestValAuction, 160_000_000);
+            service.TestNewAuction(lowest);
+            service.TestNewAuction(second);
+            service.ProcessLbins();
+
+            var price = service.GetPrice(lowest);
+            Assert.That((price.Lbin.Price, price.SLbin.Price), Is.EqualTo((lowest.StartingBid, second.StartingBid)));
+        }
+
+        [Test]
+        public void ReloadedListingReplacesItsOldPrice()
+        {
+            highestValAuction.FlatenedNBT = new() { { "AMBER_0", "PERFECT" } };
+            SetBazaarPrice("PERFECT_AMBER_GEM", 10_000_000);
+            var listing = Listing(highestValAuction, 150_000_000);
+            service.TestNewAuction(listing);
+            service.ProcessLbins();
+            for (int i = 0; i < 4; i++) // the price is a median of samples
+                SetBazaarPrice("PERFECT_AMBER_GEM", 8_000_000);
+            service.TestNewAuction(listing);
+            service.ProcessLbins();
+
+            var price = service.GetPrice(listing);
+            Assert.That((price.Lbin.Price, price.SLbin.Price), Is.EqualTo((listing.StartingBid, 0)));
+        }
+
+        [Test]
         public void MarkifAll5Gems()
         {
             highestValAuction.FlatenedNBT = new Dictionary<string, string>()

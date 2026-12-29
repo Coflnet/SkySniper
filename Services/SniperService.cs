@@ -615,6 +615,8 @@ namespace Coflnet.Sky.Sniper.Services
                     bucket.Lbins = new();
                 if (!bucket.Lbins.Contains(item))
                 {
+                    // a reloaded listing gets another price when its gems or parts changed in value
+                    bucket.Lbins.RemoveAll(l => l.AuctionId == item.AuctionId);
                     item.SellTime = (short)(auction.Start - auction.End.Date).TotalMinutes;
                     // The list is already price-sorted, so a full Sort per insert (the profiler's single biggest
                     // write-path cost) is wasted work: binary-search the slot and insert. Upper bound on ties keeps
@@ -889,19 +891,14 @@ ORDER BY l.`AuctionId`  DESC;
             {
                 if (result.Lbin.AuctionId == default && bucket.Lbin.AuctionId != default)
                 {
-                    var lbinGemValue = fullRemovableVal;
-                    if (itemKey.Modifiers.Any(m => m.Key == "pgems" && m.Value == "5"))
-                    {// gems are already accounted for
-                        lbinGemValue = 0;
-                    }
                     result.Lbin = new(bucket.Lbin)
                     {
-                        Price = bucket.Lbin.Price + lbinGemValue
+                        Price = bucket.Lbin.Price + fullRemovableVal
                     };
                     result.LbinKey = itemKey.ToString();
                     var slbin = bucket.Lbins.Skip(1).FirstOrDefault();
                     if (slbin.AuctionId != default)
-                        result.SLbin = new(slbin) { Price = slbin.Price + lbinGemValue };
+                        result.SLbin = new(slbin) { Price = slbin.Price + fullRemovableVal };
                     else
                         result.SLbin = slbin;
                 }
