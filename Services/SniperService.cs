@@ -612,6 +612,8 @@ namespace Coflnet.Sky.Sniper.Services
                     bucket.Lbins = new();
                 if (!bucket.Lbins.Contains(item))
                 {
+                    // a reloaded listing gets another price when its gems or parts changed in value
+                    bucket.Lbins.RemoveAll(l => l.AuctionId == item.AuctionId);
                     item.SellTime = (short)(auction.Start - auction.End.Date).TotalMinutes;
                     // The list is already price-sorted, so a full Sort per insert (the profiler's single biggest
                     // write-path cost) is wasted work: binary-search the slot and insert. Upper bound on ties keeps
