@@ -257,6 +257,29 @@ public class AuctionkeyTests
         key.Modifiers.First().Value.Should().NotContain("SAPPHIRE_0");
     }
 
+    /// <summary>The first parse fills the modifier value cache, later ones are served from it; both have to give the same key</summary>
+    [TestCase("COMBAT_0,SAPPHIRE_0", "COMBAT_0")]
+    [TestCase("SAPPHIRE_0", null)]
+    [TestCase("JASPER_0,COMBAT_0", "JASPER_0,COMBAT_0")]
+    public async Task UnavailableSlotsAreRemovedOnEveryParse(string unlocked, string expected)
+    {
+        await itemService.GetItemsAsync();
+        SetBazaarPrice("FLAWLESS_RUBY_GEM", 1_000_000); // slots worth less than 500k are dropped
+        var auction = new SaveAuction()
+        {
+            Tag = "POWER_WITHER_CHESTPLATE",
+            Enchantments = new(),
+            FlatenedNBT = new() { { "unlocked_slots", unlocked } },
+            Tier = Tier.LEGENDARY
+        };
+        for (int parse = 0; parse < 2; parse++)
+        {
+            var key = service.ValueKeyForTest(auction);
+            key.Key.Modifiers.FirstOrDefault(m => m.Key == "unlocked_slots").Value.Should().Be(expected);
+            key.ValueBreakdown.Count(v => v.Modifier.Key == "unlocked_slots").Should().Be(expected == null ? 0 : 1);
+        }
+    }
+
     [Test]
     public async Task CombineGemstoneSlotsWithUnlocked()
     {

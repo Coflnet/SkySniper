@@ -57,6 +57,8 @@ namespace Coflnet.Sky.Sniper.Services
         private readonly ConcurrentDictionary<(string, AuctionKey), (MedianCandidates result, DateTime addedAt)> ClosetMedianMapLookup = new();
         private readonly ConcurrentDictionary<(string, AuctionKey), (ReferencePrice result, DateTime addedAt)> HigherValueLbinMapLookup = new();
         private readonly ConcurrentDictionary<ModifierLookupKey, (RankElem, DateTime)> ModifierValueLookup = new();
+        /// <summary>The unlocked_slots modifier of an item tag and slot list without the slots that item can not have. Cached because every parse needs it, cleared on each update to follow the item list</summary>
+        private readonly ConcurrentDictionary<(string tag, string slots), KeyValuePair<string, string>> AvailableSlotsLookup = new();
         private readonly ConcurrentDictionary<(string, AuctionKey), (List<RankElem> value, DateTime addedAt)> ComparisonValueLookup = new();
         // Columnar/interned score vectors for the closest-match kernel, derived 1:1 from ComparisonValueForKey. One
         // shared interner keeps ids consistent across every vec compared together. Swept on the same cadence as the
@@ -545,6 +547,7 @@ namespace Coflnet.Sky.Sniper.Services
         {
             ProcessLbins();
             UpdateToday();
+            AvailableSlotsLookup.Clear();
             var removeBefore = DateTime.UtcNow.AddMinutes(-10);
             foreach (var item in HigherValueLbinMapLookup.Where(c => c.Value.addedAt < removeBefore).ToList())
             {
@@ -814,7 +817,7 @@ ORDER BY l.`AuctionId`  DESC;
             { "scroll_count", m => new (m.Modifier, (GetPriceForItem("IMPLOSION_SCROLL") + GetPriceForItem("SHADOW_WARP_SCROLL") + GetPriceForItem("WITHER_SHIELD_SCROLL")) / 3 * int.Parse(m.Modifier.Value)){IsEstimate=true}},
             */
             Converters["upgrade_level"] = m => new(m.Modifier, EstStarCost(m.ItemTag, int.Parse(m.Modifier.Value)));
-            Converters["unlocked_slots"] = m => new(m.Modifier, GetGemstoneSlotWorth(m.RelevantModifiers, m.ItemTag, m.Modifier));
+            Converters["unlocked_slots"] = m => new(m.Modifier, GetGemstoneSlotWorth(m.ItemTag, m.Modifier));
             Converters["scroll_count"] = m => new(m.Modifier, GetScrollValue(m.ItemTag, int.Parse(m.Modifier.Value)));
             Converters["bass_weight"] = m => new(m.Modifier, 5_000_000 * int.Parse(m.Modifier.Value.Split(',')[0]));
         }
@@ -5072,7 +5075,7 @@ ORDER BY l.`AuctionId`  DESC;
         {
             // De-LINQ + de-alloc: the original built a lazy enchant Select, an eager modifier list, then Concat'd them
             // into a deferred IEnumerable the caller re-materialized. Build the single combined list directly instead —
-            // enchants first (in order), then modifiers (index-based, see the mutation note) — which is bit-identical to
+            // enchants first (in order), then modifiers — which is bit-identical to
             // `valuePerEnchant.Concat(valuePerModifier)` once enumerated, with no Select/Concat iterators. The enchant
             // values are independent of modifier processing, so evaluating them eagerly here yields the same RankElems.
             if (enchants == null && modifiers == null)
@@ -5102,9 +5105,6 @@ ORDER BY l.`AuctionId`  DESC;
                         relevantHash += System.HashCode.Combine(rm.Key, rm.Value);
                 bool relevantEscaped = false;
 
-                // Index-based iteration (not foreach): a modifier estimate can mutate `modifiers` in place (the
-                // unlocked_slots converter filters inaccessible gemstone slots), and indexing tolerates that the same
-                // way the previous `modifiers.Select(...).ToList()` did. A foreach enumerator would throw.
                 for (int mi = 0; mi < modifiers.Count; mi++)
                 {
                     var m = modifiers[mi];
@@ -5212,7 +5212,7 @@ ORDER BY l.`AuctionId`  DESC;
             };
         }
 
-        private long GetGemstoneSlotWorth(IList<KeyValuePair<string, string>> modifiers, string tag, KeyValuePair<string, string> mod)
+        private long GetGemstoneSlotWorth(string tag, KeyValuePair<string, string> mod)
         {
             var valueAdd = 0L;
             var present = mod.Value.Split(',').ToList();
@@ -5224,15 +5224,33 @@ ORDER BY l.`AuctionId`  DESC;
                 else
                     valueAdd += cost.Coins;
             }
-            if (costs.unavailable.Count() > 0 && modifiers is List<KeyValuePair<string, string>> modList)
-            {
-                modList.RemoveAll(m => m.Key == "unlocked_slots");
-                var remaining = present.Except(costs.unavailable);
-                if (remaining.Count() > 0)
-                    modList.Add(new(mod.Key, string.Join(",", remaining.OrderBy(s => s))));
-            }
 
             return valueAdd;
+        }
+
+        /// <summary>
+        /// Drops the slots the item can not have, for example those only accessible after converting it to another item.
+        /// Has to happen before the modifiers are valued: that is cached, so doing it there gave the same item
+        /// a different key on a cache miss than on a hit.
+        /// </summary>
+        private KeyValuePair<string, string> WithoutUnavailableSlots(KeyValuePair<string, string> slots, string tag)
+        {
+            if (AvailableSlotsLookup.TryGetValue((tag, slots.Value), out var known))
+                return known;
+            if (itemService == null)
+                return slots;
+            var present = slots.Value.Split(',').ToList();
+            var (costs, unavailable) = itemService.GetSlotCostSync(tag, [], present);
+            if (unavailable.Count == 0 && !costs.Any())
+                return slots; // not cached, the items may not be loaded yet
+            var result = slots;
+            if (unavailable.Count > 0)
+            {
+                var available = present.Except(unavailable).OrderBy(s => s).ToList();
+                result = available.Count == 0 ? Ignore : new(slots.Key, string.Join(",", available));
+            }
+            AvailableSlotsLookup[(tag, slots.Value)] = result;
+            return result;
         }
 
         private long GetCandyPrice(string tag, Dictionary<string, string> flatNbt)
@@ -5441,6 +5459,8 @@ ORDER BY l.`AuctionId`  DESC;
                 || s.Value == "::" // no actual different color
                 || itemService.GetDefaultColorAndCategory(tag).color == s.Value.Replace(':', ',')))
                 return Ignore;
+            if (s.Key == "unlocked_slots")
+                return WithoutUnavailableSlots(s, tag);
             return s;
         }
 
@@ -5828,10 +5848,7 @@ ORDER BY l.`AuctionId`  DESC;
         };
 
         /// <summary>
-        /// Value per modifier/reforge/enchant key. A breakdown can hold the same key twice: the unlocked_slots
-        /// converter rewrites the modifier list while it is iterated, so the filtered unlocked_slots is evaluated
-        /// again and appended. That later entry prices the same slots again, so the last entry wins; summing would
-        /// count the gemstone slots twice, and <c>ToDictionary</c> throws.
+        /// Value per modifier/reforge/enchant key. The last entry wins if a breakdown holds the same key twice.
         /// </summary>
         internal static Dictionary<string, long> LastValueByKey(IEnumerable<RankElem> breakdown, Func<RankElem, long> valueOf)
         {

@@ -281,7 +281,7 @@ namespace Coflnet.Sky.Sniper.Services
 
         // ---------- fuzzer ----------
 
-        // Modifier keys spanning the value branches and the special handlers: the in-place-mutation unlocked_slots /
+        // Modifier keys spanning the value branches and the special handlers: the unlocked_slots /
         // gemstone_slots pair, attributes (godroll), recomb, pet exp + tier-boost, candy, cake years, edition, runes,
         // souls, plain numeric kill counters and a couple of non-key noise modifiers.
         private static readonly string[] ModKeyPool =
@@ -376,7 +376,7 @@ namespace Coflnet.Sky.Sniper.Services
                 StartingBid = rng.Next(0, 2) == 0 ? 0 : rng.Next(1, 100) * 1_000_000L,
                 HighestBidAmount = rng.Next(0, 2) == 0 ? 0 : rng.Next(1, 100) * 1_000_000L,
             };
-            // ItemCreatedAt left at default (0001) < UnlockedIntroduction so the unlocked_slots in-place-mutation path runs.
+            // ItemCreatedAt left at default (0001) < UnlockedIntroduction so unlocked_slots are added when missing.
             return auction;
         }
 
