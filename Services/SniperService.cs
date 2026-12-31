@@ -884,8 +884,8 @@ ORDER BY l.`AuctionId`  DESC;
             result.ItemKey = itemKey.ToString();
 
             // add back removed value (gem,drills and rod parts)
-            var gems = GetGemValue(auction, itemKey);
-            var gemVal = GetRemovableItemValue(auction) + gems;
+            var gems = GetGemValue(auction, itemKey, out var stuckValue);
+            var gemVal = GetRemovableItemValue(auction) + gems - stuckValue;
             // use full removable value for LBIN to match what was subtracted during storage
             var fullRemovableVal = GetFullRemovableItemValue(auction) + gems;
             if (l.TryGetValue(itemKey, out ReferenceAuctions bucket))
@@ -913,6 +913,8 @@ ORDER BY l.`AuctionId`  DESC;
                 var now = DateTime.UtcNow;
                 GetEstimatedMedian(auction, result, lookup, detailedKey, gemVal, now);
             }
+            if (result.Median > 0)
+                result.Median += stuckValue;
             if (result.Lbin.Price == default && l.Count > 0)
                 ClosestLbin(auction, result, l, itemKey, DateTime.UtcNow);
             ReferencePrice lbinCap = GetLbinCap(tagGroup.tag, lookup, itemKey);
@@ -2021,7 +2023,7 @@ ORDER BY l.`AuctionId`  DESC;
             UpdateFraggedAndRune(auction.Tag);
             (ReferenceAuctions bucket, var key) = GetBucketForAuction(auction);
             // HandleGems already counted perfect gems in accessible slots.
-            var extraValue = GetRemovableItemValue(auction) + GetGemValue(auction, key, includeAccessiblePerfect: false);
+            var extraValue = GetRemovableItemValue(auction) + GetGemValue(auction, key, out _, includeAccessiblePerfect: false);
             var time = AddAuctionToBucket(auction, preventMedianUpdate, bucket, key.ValueSubstract, extraValue);
             HigherValueLbinMapLookup.TryRemove(((string, AuctionKey))(auction.Tag, key), out _);
             try
@@ -5775,12 +5777,12 @@ ORDER BY l.`AuctionId`  DESC;
                 if (triggerEvents)
                 {
                     using var tryFind = !triggerEvents ? null : activitySource?.StartActivity("TryFind", ActivityKind.Internal);
-                    long extraValue = GetExtraValue(auction, key) - conversionCost;
+                    var extraValue = GetRemovableItemValue(auction) + GetGemValue(auction, key, out var stuckValue) - conversionCost;
                     var findFlipStart = Stopwatch.GetTimestamp();
                     var foundFlip = FindFlip(auction, lbinPrice, medPrice, bucket, key, lookup, basekey, extraValue, props =>
                     {
                         props["breakdown"] = JsonConvert.SerializeObject(basekey.ValueBreakdown);
-                    }, fastMode);
+                    }, fastMode, stuckValue);
                     findFlipDuration.Observe(Stopwatch.GetElapsedTime(findFlipStart).TotalSeconds);
                     if (foundFlip)
                         shouldTryToFindClosest = false; // found a snipe, no need to check other lower value buckets
@@ -6436,20 +6438,15 @@ ORDER BY l.`AuctionId`  DESC;
         /// Each conversion takes 8 fragments. See https://hypixelskyblock.minecraft.wiki/w/Hyperion
         /// and https://hypixelskyblock.minecraft.wiki/w/Wither_Armor
         /// </summary>
-        private static readonly Dictionary<string, string> WitherSlotFragments = new()
+        private static readonly Dictionary<string, (string blade, string armor, string fragment)> WitherSlots = new()
         {
-            { "SAPPHIRE_0", "GIANT_FRAGMENT_LASER" },
-            { "JASPER_0", "GIANT_FRAGMENT_DIAMOND" },
-            { "DEFENSIVE_0", "GIANT_FRAGMENT_BOULDER" },
-            { "COMBAT_1", "GIANT_FRAGMENT_BIGFOOT" }
+            ["SAPPHIRE_0"] = ("HYPERION", "WISE_WITHER", "GIANT_FRAGMENT_LASER"),
+            ["JASPER_0"] = ("VALKYRIE", "POWER_WITHER", "GIANT_FRAGMENT_DIAMOND"),
+            ["DEFENSIVE_0"] = ("ASTRAEA", "TANK_WITHER", "GIANT_FRAGMENT_BOULDER"),
+            ["COMBAT_1"] = ("SCYLLA", "SPEED_WITHER", "GIANT_FRAGMENT_BIGFOOT")
         };
-        private static readonly Dictionary<string, string> WitherFormFragments = new (string blade, string armor, string fragment)[]
-        {
-            ("HYPERION", "WISE_WITHER", "GIANT_FRAGMENT_LASER"),
-            ("VALKYRIE", "POWER_WITHER", "GIANT_FRAGMENT_DIAMOND"),
-            ("ASTRAEA", "TANK_WITHER", "GIANT_FRAGMENT_BOULDER"),
-            ("SCYLLA", "SPEED_WITHER", "GIANT_FRAGMENT_BIGFOOT")
-        }.SelectMany(f => new[] { f.blade, $"{f.armor}_HELMET", $"{f.armor}_CHESTPLATE", $"{f.armor}_LEGGINGS", $"{f.armor}_BOOTS" }
+        private static readonly Dictionary<string, string> WitherFormFragments = WitherSlots.Values
+            .SelectMany(f => new[] { f.blade, $"{f.armor}_HELMET", $"{f.armor}_CHESTPLATE", $"{f.armor}_LEGGINGS", $"{f.armor}_BOOTS" }
             .Select(tag => KeyValuePair.Create(tag, f.fragment))).ToDictionary();
         public static readonly HashSet<string> WinterFragmentGroup = new() { "STARRED_GLACIAL_SCYTHE", "STARRED_ICE_SPRAY_WAND", "STARRED_YETI_SWORD" };
         /// <summary>
@@ -6872,12 +6869,12 @@ ORDER BY l.`AuctionId`  DESC;
         }
 
         public long GetGemValue(SaveAuction auction, AuctionKey key)
-            => GetGemValue(auction, key, includeAccessiblePerfect: true);
+            => GetGemValue(auction, key, out _);
 
-        private long GetGemValue(SaveAuction auction, AuctionKey key, bool includeAccessiblePerfect)
+        private long GetGemValue(SaveAuction auction, AuctionKey key, out long stuckValue, bool includeAccessiblePerfect = true)
         {
             var gemValue = 0L;
-            var stuckValue = 0L;
+            stuckValue = 0;
             var flatNbt = auction.FlatenedNBT;
             if (flatNbt == null || flatNbt.Count == 0)
                 return 0;
@@ -6902,23 +6899,23 @@ ORDER BY l.`AuctionId`  DESC;
                 if (fragment == null)
                     gemValue += value;
                 else if (item.Key == "SAPPHIRE_0" && HyperionGroup.Contains(auction.Tag))
-                    gemValue += Math.Max(0, value);
+                    stuckValue += Math.Max(0, value);
                 else
                     stuckValue += AfterConversion(value, fragment);
             }
 
             // Grouped blades already pay to finish as Hyperion. Other items return once.
-            if (stuckValue == 0 || HyperionGroup.Contains(auction.Tag))
-                return gemValue + stuckValue;
-            return gemValue + AfterConversion(stuckValue, WitherFormFragments[auction.Tag]);
+            if (stuckValue > 0 && !HyperionGroup.Contains(auction.Tag))
+                stuckValue = AfterConversion(stuckValue, WitherFormFragments[auction.Tag]);
+            return gemValue + stuckValue;
         }
 
         private static string ForeignSlotFragment(string tag, string slot)
         {
-            if (tag == null || !WitherSlotFragments.TryGetValue(slot, out var slotFragment)
-                || !WitherFormFragments.TryGetValue(tag, out var ownFragment) || slotFragment == ownFragment)
+            if (tag == null || !WitherSlots.TryGetValue(slot, out var form)
+                || !WitherFormFragments.TryGetValue(tag, out var ownFragment) || form.fragment == ownFragment)
                 return null;
-            return slotFragment;
+            return form.fragment;
         }
 
         private long AfterConversion(long value, string fragment)
@@ -6934,7 +6931,8 @@ ORDER BY l.`AuctionId`  DESC;
                               KeyWithValueBreakdown breakdown,
                               long extraValue = 0,
                               Action<Dictionary<string, string>> addProps = null,
-                              bool fastMode = false)
+                              bool fastMode = false,
+                              long stuckValue = 0)
         {
             var l = lookup.Lookup;
             var expValue = GetValueDifferenceForExp(auction, key, l);
@@ -6977,7 +6975,9 @@ ORDER BY l.`AuctionId`  DESC;
                     props.Add("lbin", JsonConvert.SerializeObject(bucket.Lbin));
                     adjustedMedianPrice = Math.Min(adjustedMedianPrice, bucket.Lbin.Price);
                 }
-                var keyMissing = key.ValueSubstract > 5_000_000 ? (key.ValueSubstract - extraValue - 1_000_000) / 2 + MoreIfExpensive(bucket.Price, key) : 0;
+                var missing = key.ValueSubstract - (extraValue - stuckValue);
+                var expensiveBonus = bucket.Price >= 500_000_000 ? (missing - 2_000_000) / 4 : 0;
+                var keyMissing = key.ValueSubstract > 5_000_000 ? (missing - 1_000_000) / 2 + expensiveBonus : 0;
                 keyMissing = CapKeyMissing(keyMissing, auction.StartingBid, lookup, key);
                 props.Add("keyMissing", keyMissing.ToString());
                 FoundAFlip(auction, bucket, LowPricedAuction.FinderType.SNIPER_MEDIAN, adjustedMedianPrice + extraValue + expValue + keyMissing, props, key, extraValue);
@@ -7006,14 +7006,6 @@ ORDER BY l.`AuctionId`  DESC;
                     LogNonFlip(auction, bucket, key, extraValue, volume, medianPrice, $"Median {medianPrice} lower than min price {minMedPrice} {bucket.ReferenceCount}");
             }
             return foundSnipe;
-
-            long MoreIfExpensive(long Median, AuctionKeyWithValue key)
-            {
-                // attributes keep more of their value on expensive items
-                if (Median < 500_000_000)
-                    return 0;
-                return (key.ValueSubstract - extraValue - 2_000_000) / 4;
-            }
         }
         // The condition under which LogNonFlip actually enqueues a diagnostic entry. Checked at the call site too so the
         // interpolated message string isn't built for the (common, in prod) sub-MIN_TARGET buckets it would discard.

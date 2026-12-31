@@ -598,7 +598,19 @@ namespace Coflnet.Sky.Sniper
             actualPrice.Should().Be(85_000_000);
         }
 
-        // prices from the bazaar on 2026-12-28, a conversion takes 8 fragments of the target form
+        private void SetWitherPrices(int laserPrice = 1_812_500)
+        {
+            SetBazaarPrice("PERFECT_JASPER_GEM", 17_000_000);
+            SetBazaarPrice("PERFECT_SAPPHIRE_GEM", 17_000_000);
+            SetBazaarPrice("FLAWLESS_SAPPHIRE_GEM", 3_000_000);
+            SetBazaarPrice("FLAWLESS_RUBY_GEM", 3_000_000);
+            if (laserPrice > 0)
+                SetBazaarPrice("GIANT_FRAGMENT_LASER", laserPrice);
+            SetBazaarPrice("GIANT_FRAGMENT_DIAMOND", 1_000_000);
+            SetBazaarPrice("GIANT_FRAGMENT_BIGFOOT", 50_000);
+            SetBazaarPrice("GIANT_FRAGMENT_BOULDER", 40_000);
+        }
+
         [TestCase("HYPERION", "SAPPHIRE_0", "PERFECT", 16_500_000, 17_000_000)] // own slot, just taken out
         [TestCase("HYPERION", "COMBAT_1", "PERFECT", 1_600_000)] // to Scylla and back
         [TestCase("SCYLLA", "SAPPHIRE_0", "PERFECT", 16_500_000)]
@@ -610,15 +622,7 @@ namespace Coflnet.Sky.Sniper
         [TestCase("HYPERION", "COMBAT_1", "PERFECT", 0, 0, 0)] // conversion price not known yet
         public void GemInSlotOfOtherFormIsWorthWhatIsLeftAfterConverting(string tag, string slot, string quality, long expected, long keyValue = 0, int laserPrice = 1_812_500)
         {
-            SetBazaarPrice("PERFECT_JASPER_GEM", 17_000_000);
-            SetBazaarPrice("PERFECT_SAPPHIRE_GEM", 17_000_000);
-            SetBazaarPrice("FLAWLESS_SAPPHIRE_GEM", 3_000_000);
-            SetBazaarPrice("FLAWLESS_RUBY_GEM", 3_000_000);
-            if (laserPrice > 0)
-                SetBazaarPrice("GIANT_FRAGMENT_LASER", laserPrice);
-            SetBazaarPrice("GIANT_FRAGMENT_DIAMOND", 1_000_000);
-            SetBazaarPrice("GIANT_FRAGMENT_BIGFOOT", 50_000);
-            SetBazaarPrice("GIANT_FRAGMENT_BOULDER", 40_000);
+            SetWitherPrices(laserPrice);
             var auction = new SaveAuction()
             {
                 Tag = tag,
@@ -635,11 +639,7 @@ namespace Coflnet.Sky.Sniper
         [Test]
         public void TwoStuckGemsShareOneReturnTrip()
         {
-            SetBazaarPrice("PERFECT_JASPER_GEM", 17_000_000);
-            SetBazaarPrice("FLAWLESS_RUBY_GEM", 3_000_000);
-            SetBazaarPrice("GIANT_FRAGMENT_BIGFOOT", 50_000);
-            SetBazaarPrice("GIANT_FRAGMENT_BOULDER", 40_000);
-            SetBazaarPrice("GIANT_FRAGMENT_LASER", 1_812_500);
+            SetWitherPrices();
             var sale = highestValAuction;
             sale.Tag = "HYPERION";
             sale.HighestBidAmount = 100_000_000;
@@ -3832,26 +3832,32 @@ namespace Coflnet.Sky.Sniper
             }
         }
 
-        [TestCase(0, 0)]
-        [TestCase(17_000_000, 16_500_000)]
-        public void WitherBladeCombination(int sapphirePrice, int sapphireValue)
+        [TestCase(null, false, 100_000_000, 0)]
+        [TestCase("SAPPHIRE_0", false, 100_000_000, 16_500_000)]
+        [TestCase("SAPPHIRE_0", true, 100_000_000, 16_500_000)]
+        [TestCase("JASPER_0", true, 500_000_000, 8_500_000)]
+        public void WitherBladeCombination(string slot, bool ownJasper, int median, int addedValue)
         {
             highestValAuction.Tag = "HYPERION";
             highestValAuction.FlatenedNBT = new();
-            highestValAuction.HighestBidAmount = 100_000_000;
+            highestValAuction.HighestBidAmount = median;
             AddVolume(highestValAuction, 8);
-            SetBazaarPrice("GIANT_FRAGMENT_LASER", 20_000);
-            SetBazaarPrice("GIANT_FRAGMENT_BIGFOOT", 30_000);
+            SetWitherPrices(20_000);
             var scylla = Dupplicate(highestValAuction);
             scylla.StartingBid = 5;
             scylla.Tag = "SCYLLA";
-            if (sapphirePrice > 0)
+            long target = median - 8 * 20_000;
+            if (ownJasper)
             {
-                SetBazaarPrice("PERFECT_SAPPHIRE_GEM", sapphirePrice);
-                scylla.FlatenedNBT["SAPPHIRE_0"] = "PERFECT";
+                scylla.FlatenedNBT = new() { { "COMBAT_0", "PERFECT" }, { "COMBAT_0_gem", "JASPER" } };
+                service.TestNewAuction(Dupplicate(scylla));
+                target = found.First().TargetPrice;
+                found.Clear();
             }
+            if (slot != null)
+                scylla.FlatenedNBT[slot] = "PERFECT";
             service.TestNewAuction(scylla);
-            Assert.That(100_000_000 - 8 * 20_000 + sapphireValue, Is.EqualTo(found.First().TargetPrice));
+            found.First().TargetPrice.Should().Be(target + addedValue);
         }
 
         [Test]
