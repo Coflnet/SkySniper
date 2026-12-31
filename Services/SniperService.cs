@@ -5774,7 +5774,7 @@ ORDER BY l.`AuctionId`  DESC;
                 if (triggerEvents)
                 {
                     using var tryFind = !triggerEvents ? null : activitySource?.StartActivity("TryFind", ActivityKind.Internal);
-                    long extraValue = GetExtraValue(auction, key) - conversionCost;
+                    long extraValue = GetExtraValue(auction, key);
                     var findFlipStart = Stopwatch.GetTimestamp();
                     var foundFlip = FindFlip(auction, lbinPrice, medPrice, bucket, key, lookup, basekey, extraValue, props =>
                     {
@@ -5801,8 +5801,8 @@ ORDER BY l.`AuctionId`  DESC;
                 // R7 WS-C2: both finders re-parse the same auction via GetFullKey and build BuildDomKey(fullKey); share
                 // the full key + its query DomKey across the two calls (built lazily once, after each finder's gates).
                 var fullKeyQuery = new FullKeyQuery();
-                CheckCombined(auction, lookup, lbinPrice, medPrice, basekey, topAttrib, conversionCost, ref fullKeyQuery);
-                CheckLowerKeyFull(auction, lookup, lbinPrice, medPrice, basekey, l, conversionCost, ref fullKeyQuery);
+                CheckCombined(auction, lookup, lbinPrice, medPrice, basekey, topAttrib, ref fullKeyQuery);
+                CheckLowerKeyFull(auction, lookup, lbinPrice, medPrice, basekey, l, ref fullKeyQuery);
             }
             if (shouldTryToFindClosest && triggerEvents && this.State >= SniperState.Ready)
             {
@@ -6017,11 +6017,11 @@ ORDER BY l.`AuctionId`  DESC;
             public DomKey Dom => dom;
         }
 
-        private void CheckCombined(SaveAuction auction, PriceLookup lookup, double lbinPrice, double medPrice, KeyWithValueBreakdown longKey, RankElem topAttrib, long conversionCost, ref FullKeyQuery fullKeyQuery)
+        private void CheckCombined(SaveAuction auction, PriceLookup lookup, double lbinPrice, double medPrice, KeyWithValueBreakdown longKey, RankElem topAttrib, ref FullKeyQuery fullKeyQuery)
         {
             if (UseCombinedReference) // R6 WS-CMB2 A/B seam (default false in production)
             {
-                CheckCombinedReference(auction, lookup, lbinPrice, medPrice, longKey, topAttrib, conversionCost);
+                CheckCombinedReference(auction, lookup, lbinPrice, medPrice, longKey, topAttrib);
                 return;
             }
             var topKey = longKey.GetReduced(0);
@@ -6191,7 +6191,7 @@ ORDER BY l.`AuctionId`  DESC;
                 propRefCounts[ri] = relevant[ri].Refs.Length;
             }
             // mark with extra value -3
-            var foundAndAbort = FindFlip(auction, lbinPrice, medPrice, virtualBucket, topKey, lookup, longKey, (MIN_TARGET == 0 ? 0 : -3) - conversionCost, props =>
+            var foundAndAbort = FindFlip(auction, lbinPrice, medPrice, virtualBucket, topKey, lookup, longKey, MIN_TARGET == 0 ? 0 : -3, props =>
             {
                 // combined = relevant.TakeWhile(running total of RefCount < targetVolume).Select(key:count)
                 var sb = new System.Text.StringBuilder();
@@ -6350,7 +6350,7 @@ ORDER BY l.`AuctionId`  DESC;
             return combined[second].Day;
         }
 
-        private void CheckLowerKeyFull(SaveAuction auction, PriceLookup lookup, double lbinPrice, double medPrice, KeyWithValueBreakdown fullKey, ConcurrentDictionary<AuctionKey, ReferenceAuctions> l, long conversionCost, ref FullKeyQuery fullKeyQuery)
+        private void CheckLowerKeyFull(SaveAuction auction, PriceLookup lookup, double lbinPrice, double medPrice, KeyWithValueBreakdown fullKey, ConcurrentDictionary<AuctionKey, ReferenceAuctions> l, ref FullKeyQuery fullKeyQuery)
         {
             // check if complicated item
             if (fullKey.ValueBreakdown.Count < 3)
@@ -6404,7 +6404,7 @@ ORDER BY l.`AuctionId`  DESC;
                 AssertDominatorParity(l, queryKey, auction.Tag, index, baseIsQuery: false);
             if (containing.Value == default)
                 return;
-            var extraValue = GetExtraValue(auction, key) - conversionCost;
+            var extraValue = GetExtraValue(auction, key);
             FindFlip(auction, lbinPrice, medPrice, containing.Value, key, lookup, fullKey, extraValue, props =>
             {
                 props.Add("fullKey", key.ToString());
@@ -6892,8 +6892,12 @@ ORDER BY l.`AuctionId`  DESC;
             var l = lookup.Lookup;
             var expValue = GetValueDifferenceForExp(auction, key, l);
             var volume = bucket.Volume;
-            var medianPrice = bucket.Price + extraValue;
             var groupTag = GetAuctionGroupTag(auction.Tag);
+            // minMedPrice already contains the conversion cost, move it to the value side to count it once
+            var conversionCost = CombinableStarred.ContainsKey(auction.Tag) ? 0 : groupTag.costSubstract;
+            extraValue -= conversionCost;
+            minMedPrice -= conversionCost;
+            var medianPrice = bucket.Price + extraValue;
             var foundSnipe = false;
             if ((bucket.Lbin.Price > lbinPrice || bucket.Price == 0) && (MaxMedianPriceForSnipe(bucket, breakdown) > lbinPrice)
                 && (!fastMode || bucket.Volume > 5)
@@ -6930,12 +6934,12 @@ ORDER BY l.`AuctionId`  DESC;
                     props.Add("lbin", JsonConvert.SerializeObject(bucket.Lbin));
                     adjustedMedianPrice = Math.Min(adjustedMedianPrice, bucket.Lbin.Price);
                 }
-                var keyMissing = key.ValueSubstract > 5_000_000 ? (key.ValueSubstract - extraValue - 1_000_000) / 2 + MoreIfExpensive(bucket.Price, key) : 0;
+                var keyMissing = key.ValueSubstract > 5_000_000 ? (key.ValueSubstract - extraValue - conversionCost - 1_000_000) / 2 + MoreIfExpensive(bucket.Price, key) : 0;
                 keyMissing = CapKeyMissing(keyMissing, auction.StartingBid, lookup, key);
                 props.Add("keyMissing", keyMissing.ToString());
                 FoundAFlip(auction, bucket, LowPricedAuction.FinderType.SNIPER_MEDIAN, adjustedMedianPrice + extraValue + expValue + keyMissing, props, key, extraValue);
             }
-            if (medianPrice - auction.StartingBid < 2_500_000 && bucket.RiskyEstimate > minMedPrice
+            if (medianPrice - auction.StartingBid < 2_500_000 && bucket.RiskyEstimate - conversionCost > minMedPrice
                 && (bucket.Lbin.AuctionId == default || bucket.Lbin.Price * 1.04 > lbinPrice))
             {
                 var referenceAuctionId = bucket.References.LastOrDefault().AuctionId;
@@ -6965,7 +6969,7 @@ ORDER BY l.`AuctionId`  DESC;
                 // attributes keep more of their value on expensive items
                 if (Median < 500_000_000)
                     return 0;
-                return (key.ValueSubstract - extraValue - 2_000_000) / 4;
+                return (key.ValueSubstract - extraValue - conversionCost - 2_000_000) / 4;
             }
         }
         // The condition under which LogNonFlip actually enqueues a diagnostic entry. Checked at the call site too so the
