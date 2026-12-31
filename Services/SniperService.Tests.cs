@@ -846,6 +846,37 @@ namespace Coflnet.Sky.Sniper
             TestNewAuction(sample);
             found.First(f => f.Finder == LowPricedAuction.FinderType.SNIPER_MEDIAN).TargetPrice.Should().BeInRange(57_000_000, 57_000_050);
         }
+
+        [TestCase("combined", 1)]
+        [TestCase("by", 3)] // the lower full key is only checked with at least 3 modifiers
+        public void WitherBladePaysConversionInLowerReferences(string prop, int enchantCount)
+        {
+            SetBazaarPrice("GIANT_FRAGMENT_LASER", 20_000);
+            SetBazaarPrice("ENCHANTMENT_GROWTH_6", 6_200_000);
+            SetBazaarPrice("ENCHANTMENT_PROTECTION_6", 6_200_000);
+            SetBazaarPrice("ENCHANTMENT_MANA_VAMPIRE_4", 2_100_000);
+            var reference = Dupplicate(highestValAuction);
+            reference.Tag = "HYPERION";
+            reference.FlatenedNBT = new();
+            reference.Enchantments = [];
+            reference.HighestBidAmount = 100_000_000;
+            AddVolume(reference, 6);
+            Enchantment[] enchants = [new(Enchantment.EnchantmentType.growth, 6),
+                new(Enchantment.EnchantmentType.protection, 6), new(Enchantment.EnchantmentType.mana_vampire, 4)];
+
+            long Target(string tag)
+            {
+                var sample = Dupplicate(reference);
+                sample.Tag = tag;
+                sample.Enchantments = enchants.Take(enchantCount).ToList();
+                found.Clear();
+                TestNewAuction(sample);
+                return found.First(f => f.AdditionalProps?.ContainsKey(prop) == true).TargetPrice;
+            }
+
+            Target("SCYLLA").Should().Be(Target("HYPERION") - 8 * 20_000);
+        }
+
         [Test]
         public void HigherValueCheckChecksSmallerValueForHigherPrice()
         {

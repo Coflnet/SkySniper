@@ -5801,8 +5801,8 @@ ORDER BY l.`AuctionId`  DESC;
                 // R7 WS-C2: both finders re-parse the same auction via GetFullKey and build BuildDomKey(fullKey); share
                 // the full key + its query DomKey across the two calls (built lazily once, after each finder's gates).
                 var fullKeyQuery = new FullKeyQuery();
-                CheckCombined(auction, lookup, lbinPrice, medPrice, basekey, topAttrib, ref fullKeyQuery);
-                CheckLowerKeyFull(auction, lookup, lbinPrice, medPrice, basekey, l, ref fullKeyQuery);
+                CheckCombined(auction, lookup, lbinPrice, medPrice, basekey, topAttrib, conversionCost, ref fullKeyQuery);
+                CheckLowerKeyFull(auction, lookup, lbinPrice, medPrice, basekey, l, conversionCost, ref fullKeyQuery);
             }
             if (shouldTryToFindClosest && triggerEvents && this.State >= SniperState.Ready)
             {
@@ -6017,11 +6017,11 @@ ORDER BY l.`AuctionId`  DESC;
             public DomKey Dom => dom;
         }
 
-        private void CheckCombined(SaveAuction auction, PriceLookup lookup, double lbinPrice, double medPrice, KeyWithValueBreakdown longKey, RankElem topAttrib, ref FullKeyQuery fullKeyQuery)
+        private void CheckCombined(SaveAuction auction, PriceLookup lookup, double lbinPrice, double medPrice, KeyWithValueBreakdown longKey, RankElem topAttrib, long conversionCost, ref FullKeyQuery fullKeyQuery)
         {
             if (UseCombinedReference) // R6 WS-CMB2 A/B seam (default false in production)
             {
-                CheckCombinedReference(auction, lookup, lbinPrice, medPrice, longKey, topAttrib);
+                CheckCombinedReference(auction, lookup, lbinPrice, medPrice, longKey, topAttrib, conversionCost);
                 return;
             }
             var topKey = longKey.GetReduced(0);
@@ -6191,7 +6191,7 @@ ORDER BY l.`AuctionId`  DESC;
                 propRefCounts[ri] = relevant[ri].Refs.Length;
             }
             // mark with extra value -3
-            var foundAndAbort = FindFlip(auction, lbinPrice, medPrice, virtualBucket, topKey, lookup, longKey, MIN_TARGET == 0 ? 0 : -3, props =>
+            var foundAndAbort = FindFlip(auction, lbinPrice, medPrice, virtualBucket, topKey, lookup, longKey, (MIN_TARGET == 0 ? 0 : -3) - conversionCost, props =>
             {
                 // combined = relevant.TakeWhile(running total of RefCount < targetVolume).Select(key:count)
                 var sb = new System.Text.StringBuilder();
@@ -6350,7 +6350,7 @@ ORDER BY l.`AuctionId`  DESC;
             return combined[second].Day;
         }
 
-        private void CheckLowerKeyFull(SaveAuction auction, PriceLookup lookup, double lbinPrice, double medPrice, KeyWithValueBreakdown fullKey, ConcurrentDictionary<AuctionKey, ReferenceAuctions> l, ref FullKeyQuery fullKeyQuery)
+        private void CheckLowerKeyFull(SaveAuction auction, PriceLookup lookup, double lbinPrice, double medPrice, KeyWithValueBreakdown fullKey, ConcurrentDictionary<AuctionKey, ReferenceAuctions> l, long conversionCost, ref FullKeyQuery fullKeyQuery)
         {
             // check if complicated item
             if (fullKey.ValueBreakdown.Count < 3)
@@ -6404,7 +6404,7 @@ ORDER BY l.`AuctionId`  DESC;
                 AssertDominatorParity(l, queryKey, auction.Tag, index, baseIsQuery: false);
             if (containing.Value == default)
                 return;
-            var extraValue = GetExtraValue(auction, key);
+            var extraValue = GetExtraValue(auction, key) - conversionCost;
             FindFlip(auction, lbinPrice, medPrice, containing.Value, key, lookup, fullKey, extraValue, props =>
             {
                 props.Add("fullKey", key.ToString());

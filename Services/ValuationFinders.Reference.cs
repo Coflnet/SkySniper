@@ -57,7 +57,7 @@ namespace Coflnet.Sky.Sniper.Services
         /// helpers (<c>GetReduced</c>, <c>GetAuctionGroupTag</c>, <c>GetFullKey</c>, <c>ComparisonValueForKey</c>,
         /// <c>GetBucketDomKey</c>, <c>GetMedian</c>, <c>CapAtCraftCost</c>, <c>FindFlip</c>) the production method uses.
         /// </summary>
-        private void CheckCombinedReference(SaveAuction auction, PriceLookup lookup, double lbinPrice, double medPrice, KeyWithValueBreakdown longKey, RankElem topAttrib)
+        private void CheckCombinedReference(SaveAuction auction, PriceLookup lookup, double lbinPrice, double medPrice, KeyWithValueBreakdown longKey, RankElem topAttrib, long conversionCost)
         {
             var topKey = longKey.GetReduced(0);
             var targetVolume = 11;
@@ -114,7 +114,7 @@ namespace Coflnet.Sky.Sniper.Services
                 Volatility = 123// mark as risky
             };
             // mark with extra value -3
-            var foundAndAbort = FindFlip(auction, lbinPrice, medPrice, virtualBucket, topKey, lookup, longKey, MIN_TARGET == 0 ? 0 : -3, props =>
+            var foundAndAbort = FindFlip(auction, lbinPrice, medPrice, virtualBucket, topKey, lookup, longKey, (MIN_TARGET == 0 ? 0 : -3) - conversionCost, props =>
             {
                 var total = 0;
                 props.Add("combined", string.Join(",", relevant.TakeWhile(c => (total += c.e.Value.References.Count) < targetVolume)
