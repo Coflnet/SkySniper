@@ -884,9 +884,10 @@ ORDER BY l.`AuctionId`  DESC;
             result.ItemKey = itemKey.ToString();
 
             // add back removed value (gem,drills and rod parts)
-            var gemVal = GetExtraValue(auction, itemKey);
+            var gems = GetGemValue(auction, itemKey);
+            var gemVal = GetRemovableItemValue(auction) + gems;
             // use full removable value for LBIN to match what was subtracted during storage
-            var fullRemovableVal = GetFullRemovableValue(auction, itemKey);
+            var fullRemovableVal = GetFullRemovableItemValue(auction) + gems;
             if (l.TryGetValue(itemKey, out ReferenceAuctions bucket))
             {
                 if (result.Lbin.AuctionId == default && bucket.Lbin.AuctionId != default)
@@ -2019,9 +2020,8 @@ ORDER BY l.`AuctionId`  DESC;
         {
             UpdateFraggedAndRune(auction.Tag);
             (ReferenceAuctions bucket, var key) = GetBucketForAuction(auction);
-            // HandleGems already includes priced Perfect gems in key.ValueSubstract.
-            // Flawless gems and other removable items still need their separate deduction.
-            var extraValue = GetRemovableItemValue(auction) + GetGemValue(auction, key, includePerfect: false);
+            // HandleGems already counted perfect gems in accessible slots.
+            var extraValue = GetRemovableItemValue(auction) + GetGemValue(auction, key, includeAccessiblePerfect: false);
             var time = AddAuctionToBucket(auction, preventMedianUpdate, bucket, key.ValueSubstract, extraValue);
             HigherValueLbinMapLookup.TryRemove(((string, AuctionKey))(auction.Tag, key), out _);
             try
@@ -5016,8 +5016,8 @@ ORDER BY l.`AuctionId`  DESC;
                     var gemKey = mapper.GetItemKeyForGem(item, auction.FlatenedNBT);
                     if (BazaarPrices.TryGetValue(gemKey, out var price))
                     {
-                        var removedValue = GetRemovedGemValue(auction.Tag, item, (long)price);
-                        valueSubstracted += removedValue == 0 ? 0 : removedValue + 500_000; // no removal cost because this is just add
+                        // GetGemValue prices all stuck gems together, including flawless ones.
+                        valueSubstracted += ForeignSlotFragment(auction.Tag, item.Key) == null ? (long)price : 0;
                         modifiers.Remove(item);
                     }
                 }
@@ -6433,7 +6433,8 @@ ORDER BY l.`AuctionId`  DESC;
         public static readonly HashSet<string> HyperionGroup = new() { "SCYLLA", "VALKYRIE", "NECRON_BLADE", "ASTRAEA" };
         /// <summary>
         /// The gem slot only one form of the wither blades and armor has, with the fragment that converts to that form.
-        /// 8 are needed per conversion, see https://hypixelskyblock.minecraft.wiki/w/Precursor_Relic
+        /// Each conversion takes 8 fragments. See https://hypixelskyblock.minecraft.wiki/w/Hyperion
+        /// and https://hypixelskyblock.minecraft.wiki/w/Wither_Armor
         /// </summary>
         private static readonly Dictionary<string, string> WitherSlotFragments = new()
         {
@@ -6767,6 +6768,9 @@ ORDER BY l.`AuctionId`  DESC;
         /// this returns the full bazaar price for subtracting when storing.
         /// </summary>
         private long GetFullRemovableValue(SaveAuction auction, AuctionKey key)
+            => GetFullRemovableItemValue(auction) + GetGemValue(auction, key);
+
+        private long GetFullRemovableItemValue(SaveAuction auction)
         {
             long totalValue = 0;
             var flatNbt = auction.FlatenedNBT;
@@ -6790,7 +6794,7 @@ ORDER BY l.`AuctionId`  DESC;
                 }
             }
 
-            return totalValue + GetGemValue(auction, key);
+            return totalValue;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -6868,11 +6872,12 @@ ORDER BY l.`AuctionId`  DESC;
         }
 
         public long GetGemValue(SaveAuction auction, AuctionKey key)
-            => GetGemValue(auction, key, includePerfect: true);
+            => GetGemValue(auction, key, includeAccessiblePerfect: true);
 
-        private long GetGemValue(SaveAuction auction, AuctionKey key, bool includePerfect)
+        private long GetGemValue(SaveAuction auction, AuctionKey key, bool includeAccessiblePerfect)
         {
             var gemValue = 0L;
+            var stuckValue = 0L;
             var flatNbt = auction.FlatenedNBT;
             if (flatNbt == null || flatNbt.Count == 0)
                 return 0;
@@ -6882,7 +6887,8 @@ ORDER BY l.`AuctionId`  DESC;
             {
                 if (item.Value != "PERFECT" && item.Value != "FLAWLESS")
                     continue;
-                if (!includePerfect && item.Value == "PERFECT")
+                var fragment = ForeignSlotFragment(auction.Tag, item.Key);
+                if (!includeAccessiblePerfect && item.Value == "PERFECT" && fragment == null)
                     continue;
 
                 if (ContainsModifierKey(modifiers, item.Key))
@@ -6892,29 +6898,32 @@ ORDER BY l.`AuctionId`  DESC;
                 if (!BazaarPrices.TryGetValue(gemkey, out var gemLookup))
                     continue;
 
-                gemValue += GetRemovedGemValue(auction.Tag, item, (long)gemLookup);
+                var value = (long)gemLookup - (item.Value == "PERFECT" ? 500_000 : 100_000);
+                if (fragment == null)
+                    gemValue += value;
+                else if (item.Key == "SAPPHIRE_0" && HyperionGroup.Contains(auction.Tag))
+                    gemValue += Math.Max(0, value);
+                else
+                    stuckValue += AfterConversion(value, fragment);
             }
 
-            return gemValue;
+            // Grouped blades already pay to finish as Hyperion. Other items return once.
+            if (stuckValue == 0 || HyperionGroup.Contains(auction.Tag))
+                return gemValue + stuckValue;
+            return gemValue + AfterConversion(stuckValue, WitherFormFragments[auction.Tag]);
         }
 
-        /// <summary>
-        /// What is left of the price of a gem after taking it out of the item.
-        /// Gems stay in their slot when a wither blade or armor piece is converted to a form without that slot.
-        /// Taking them out needs a conversion to the form that has it, and another one to get the valued item back.
-        /// </summary>
-        private long GetRemovedGemValue(string tag, KeyValuePair<string, string> gem, long price)
+        private static string ForeignSlotFragment(string tag, string slot)
         {
-            var value = price - (gem.Value == "PERFECT" ? 500_000 : 100_000);
-            if (tag == null || !WitherSlotFragments.TryGetValue(gem.Key, out var slotFragment)
+            if (tag == null || !WitherSlotFragments.TryGetValue(slot, out var slotFragment)
                 || !WitherFormFragments.TryGetValue(tag, out var ownFragment) || slotFragment == ownFragment)
-                return value;
-            var slotFragmentPrice = GetPriceForItem(slotFragment);
-            var ownFragmentPrice = GetPriceForItem(ownFragment);
-            if (slotFragmentPrice == 0 || ownFragmentPrice == 0)
-                return 0; // cost unknown
-            return Math.Max(0, value - 8 * (slotFragmentPrice + ownFragmentPrice));
+                return null;
+            return slotFragment;
         }
+
+        private long AfterConversion(long value, string fragment)
+            => BazaarPrices.TryGetValue(fragment, out var price) && price > 0
+                ? Math.Max(0, value - 8 * (long)price) : 0;
 
         private bool FindFlip(SaveAuction auction,
                               double lbinPrice,

@@ -599,21 +599,21 @@ namespace Coflnet.Sky.Sniper
         }
 
         // prices from the bazaar on 2026-12-28, a conversion takes 8 fragments of the target form
-        [TestCase("HYPERION", "SAPPHIRE_0", "PERFECT", 16_500_000)] // own slot, just taken out
+        [TestCase("HYPERION", "SAPPHIRE_0", "PERFECT", 16_500_000, 17_000_000)] // own slot, just taken out
         [TestCase("HYPERION", "COMBAT_1", "PERFECT", 1_600_000)] // to Scylla and back
-        [TestCase("SCYLLA", "SAPPHIRE_0", "PERFECT", 1_600_000)]
+        [TestCase("SCYLLA", "SAPPHIRE_0", "PERFECT", 16_500_000)]
         [TestCase("HYPERION", "JASPER_0", "PERFECT", 0)] // to Valkyrie and back costs more than the gem
         [TestCase("SPEED_WITHER_BOOTS", "DEFENSIVE_0", "FLAWLESS", 2_180_000)]
         [TestCase("POWER_WITHER_CHESTPLATE", "SAPPHIRE_0", "FLAWLESS", 0)]
-        [TestCase("SHADOW_ASSASSIN_CHESTPLATE", "SAPPHIRE_0", "PERFECT", 16_500_000)] // not convertible
-        [TestCase(null, "JASPER_0", "PERFECT", 16_500_000)]
-        [TestCase("HYPERION", "COMBAT_1", "PERFECT", 0, 0)] // conversion price not known yet
-        public void GemInSlotOfOtherFormIsWorthWhatIsLeftAfterConverting(string tag, string slot, string quality, long expected, int laserPrice = 1_812_500)
+        [TestCase("SHADOW_ASSASSIN_CHESTPLATE", "SAPPHIRE_0", "PERFECT", 16_500_000, 17_000_000)] // not convertible
+        [TestCase(null, "JASPER_0", "PERFECT", 16_500_000, 17_000_000)]
+        [TestCase("HYPERION", "COMBAT_1", "PERFECT", 0, 0, 0)] // conversion price not known yet
+        public void GemInSlotOfOtherFormIsWorthWhatIsLeftAfterConverting(string tag, string slot, string quality, long expected, long keyValue = 0, int laserPrice = 1_812_500)
         {
             SetBazaarPrice("PERFECT_JASPER_GEM", 17_000_000);
             SetBazaarPrice("PERFECT_SAPPHIRE_GEM", 17_000_000);
             SetBazaarPrice("FLAWLESS_SAPPHIRE_GEM", 3_000_000);
-            SetBazaarPrice("FLAWLESS_JASPER_GEM", 3_000_000);
+            SetBazaarPrice("FLAWLESS_RUBY_GEM", 3_000_000);
             if (laserPrice > 0)
                 SetBazaarPrice("GIANT_FRAGMENT_LASER", laserPrice);
             SetBazaarPrice("GIANT_FRAGMENT_DIAMOND", 1_000_000);
@@ -623,14 +623,45 @@ namespace Coflnet.Sky.Sniper
             {
                 Tag = tag,
                 Tier = Tier.LEGENDARY,
-                FlatenedNBT = new() { { slot, quality }, { slot + "_gem", "JASPER" } }
+                FlatenedNBT = new() { { slot, quality }, { slot + "_gem", slot == "DEFENSIVE_0" ? "RUBY" : "JASPER" } }
             };
 
             var key = service.KeyFromSaveAuction(auction);
 
             service.GetGemValue(auction, key).Should().Be(expected);
-            if (quality == "PERFECT") // sales are reduced by the same value, only without the removal cost
-                key.ValueSubstract.Should().Be(expected == 0 ? 0 : expected + 500_000);
+            key.ValueSubstract.Should().Be(keyValue);
+        }
+
+        [Test]
+        public void TwoStuckGemsShareOneReturnTrip()
+        {
+            SetBazaarPrice("PERFECT_JASPER_GEM", 17_000_000);
+            SetBazaarPrice("FLAWLESS_RUBY_GEM", 3_000_000);
+            SetBazaarPrice("GIANT_FRAGMENT_BIGFOOT", 50_000);
+            SetBazaarPrice("GIANT_FRAGMENT_BOULDER", 40_000);
+            SetBazaarPrice("GIANT_FRAGMENT_LASER", 1_812_500);
+            var sale = highestValAuction;
+            sale.Tag = "HYPERION";
+            sale.HighestBidAmount = 100_000_000;
+            sale.FlatenedNBT = new()
+            {
+                { "COMBAT_1", "PERFECT" }, { "COMBAT_1_gem", "JASPER" },
+                { "DEFENSIVE_0", "FLAWLESS" }, { "DEFENSIVE_0_gem", "RUBY" }
+            };
+            const long gems = 16_500_000 + 2_900_000 - 8 * (50_000 + 40_000 + 1_812_500);
+
+            service.AddSoldItem(sale, preventMedianUpdate: true);
+            var bucket = service.GetBucketForAuction(sale).auctions;
+            bucket.Price = bucket.References.Single().Price;
+            var listing = Listing(sale, 110_000_000);
+            service.TestNewAuction(listing, triggerEvents: false);
+            service.ProcessLbins();
+
+            bucket.Price.Should().Be(sale.HighestBidAmount - gems);
+            bucket.Lbin.Price.Should().Be(listing.StartingBid - gems);
+            var estimate = service.GetPrice(listing);
+            estimate.Median.Should().Be(sale.HighestBidAmount);
+            estimate.Lbin.Price.Should().Be(listing.StartingBid);
         }
 
         /// <summary>
@@ -3801,19 +3832,26 @@ namespace Coflnet.Sky.Sniper
             }
         }
 
-        [Test]
-        public void WitherBladeCombination()
+        [TestCase(0, 0)]
+        [TestCase(17_000_000, 16_500_000)]
+        public void WitherBladeCombination(int sapphirePrice, int sapphireValue)
         {
             highestValAuction.Tag = "HYPERION";
             highestValAuction.FlatenedNBT = new();
             highestValAuction.HighestBidAmount = 100_000_000;
             AddVolume(highestValAuction, 8);
             SetBazaarPrice("GIANT_FRAGMENT_LASER", 20_000);
+            SetBazaarPrice("GIANT_FRAGMENT_BIGFOOT", 30_000);
             var scylla = Dupplicate(highestValAuction);
             scylla.StartingBid = 5;
             scylla.Tag = "SCYLLA";
+            if (sapphirePrice > 0)
+            {
+                SetBazaarPrice("PERFECT_SAPPHIRE_GEM", sapphirePrice);
+                scylla.FlatenedNBT["SAPPHIRE_0"] = "PERFECT";
+            }
             service.TestNewAuction(scylla);
-            Assert.That(100_000_000 - 8 * 20_000, Is.EqualTo(found.First().TargetPrice));
+            Assert.That(100_000_000 - 8 * 20_000 + sapphireValue, Is.EqualTo(found.First().TargetPrice));
         }
 
         [Test]
