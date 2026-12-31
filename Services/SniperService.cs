@@ -5777,12 +5777,12 @@ ORDER BY l.`AuctionId`  DESC;
                 if (triggerEvents)
                 {
                     using var tryFind = !triggerEvents ? null : activitySource?.StartActivity("TryFind", ActivityKind.Internal);
-                    var extraValue = GetRemovableItemValue(auction) + GetGemValue(auction, key, out var stuckValue) - conversionCost;
+                    long extraValue = GetExtraValue(auction, key) - conversionCost;
                     var findFlipStart = Stopwatch.GetTimestamp();
                     var foundFlip = FindFlip(auction, lbinPrice, medPrice, bucket, key, lookup, basekey, extraValue, props =>
                     {
                         props["breakdown"] = JsonConvert.SerializeObject(basekey.ValueBreakdown);
-                    }, fastMode, stuckValue);
+                    }, fastMode);
                     findFlipDuration.Observe(Stopwatch.GetElapsedTime(findFlipStart).TotalSeconds);
                     if (foundFlip)
                         shouldTryToFindClosest = false; // found a snipe, no need to check other lower value buckets
@@ -6193,8 +6193,9 @@ ORDER BY l.`AuctionId`  DESC;
                 propKeys[ri] = relevant[ri].Key;
                 propRefCounts[ri] = relevant[ri].Refs.Length;
             }
+            GetGemValue(auction, topKey, out var stuckValue);
             // mark with extra value -3
-            var foundAndAbort = FindFlip(auction, lbinPrice, medPrice, virtualBucket, topKey, lookup, longKey, MIN_TARGET == 0 ? 0 : -3, props =>
+            var foundAndAbort = FindFlip(auction, lbinPrice, medPrice, virtualBucket, topKey, lookup, longKey, stuckValue + (MIN_TARGET == 0 ? 0 : -3), props =>
             {
                 // combined = relevant.TakeWhile(running total of RefCount < targetVolume).Select(key:count)
                 var sb = new System.Text.StringBuilder();
@@ -6931,8 +6932,7 @@ ORDER BY l.`AuctionId`  DESC;
                               KeyWithValueBreakdown breakdown,
                               long extraValue = 0,
                               Action<Dictionary<string, string>> addProps = null,
-                              bool fastMode = false,
-                              long stuckValue = 0)
+                              bool fastMode = false)
         {
             var l = lookup.Lookup;
             var expValue = GetValueDifferenceForExp(auction, key, l);
@@ -6975,6 +6975,7 @@ ORDER BY l.`AuctionId`  DESC;
                     props.Add("lbin", JsonConvert.SerializeObject(bucket.Lbin));
                     adjustedMedianPrice = Math.Min(adjustedMedianPrice, bucket.Lbin.Price);
                 }
+                GetGemValue(auction, key, out var stuckValue); // in the extra value but not in ValueSubstract
                 var missing = key.ValueSubstract - (extraValue - stuckValue);
                 var expensiveBonus = bucket.Price >= 500_000_000 ? (missing - 2_000_000) / 4 : 0;
                 var keyMissing = key.ValueSubstract > 5_000_000 ? (missing - 1_000_000) / 2 + expensiveBonus : 0;

@@ -912,6 +912,35 @@ namespace Coflnet.Sky.Sniper
             TestNewAuction(sample);
             found.First(f => f.Finder == LowPricedAuction.FinderType.SNIPER_MEDIAN).TargetPrice.Should().BeInRange(57_000_000, 57_000_050);
         }
+
+        [TestCase(false)]
+        [TestCase(true)] // an own perfect gem makes the estimate for missing modifiers apply
+        public void CombinedReferencesCountStuckGemOnce(bool ownGem)
+        {
+            SetWitherPrices();
+            SetBazaarPrice("ENCHANTMENT_GROWTH_6", 6_200_000);
+            var sample = Dupplicate(highestValAuction);
+            sample.Tag = "SPEED_WITHER_BOOTS";
+            sample.FlatenedNBT = ownGem ? new() { { "COMBAT_0", "PERFECT" }, { "COMBAT_0_gem", "JASPER" } } : new();
+            sample.Enchantments = [new Enchantment(Enchantment.EnchantmentType.growth, 6)];
+            var lowerValue = Dupplicate(sample);
+            lowerValue.FlatenedNBT = new();
+            lowerValue.Enchantments = [];
+            lowerValue.HighestBidAmount = 14_000_000;
+            AddVolume(lowerValue, 6);
+
+            var without = CombinedTarget(sample);
+            sample.FlatenedNBT["JASPER_0"] = "PERFECT";
+            CombinedTarget(sample).Should().Be(without + 17_000_000 - 500_000 - 8 * (1_000_000 + 50_000));
+        }
+
+        private long CombinedTarget(SaveAuction auction)
+        {
+            found.Clear();
+            TestNewAuction(Dupplicate(auction));
+            return found.First(f => f.AdditionalProps?.ContainsKey("combined") == true).TargetPrice;
+        }
+
         [Test]
         public void HigherValueCheckChecksSmallerValueForHigherPrice()
         {

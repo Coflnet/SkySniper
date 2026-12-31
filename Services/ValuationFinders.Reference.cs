@@ -113,8 +113,9 @@ namespace Coflnet.Sky.Sniper.Services
                 OldestRef = (short)(newestRef - 2),
                 Volatility = 123// mark as risky
             };
+            GetGemValue(auction, topKey, out var stuckValue);
             // mark with extra value -3
-            var foundAndAbort = FindFlip(auction, lbinPrice, medPrice, virtualBucket, topKey, lookup, longKey, MIN_TARGET == 0 ? 0 : -3, props =>
+            var foundAndAbort = FindFlip(auction, lbinPrice, medPrice, virtualBucket, topKey, lookup, longKey, stuckValue + (MIN_TARGET == 0 ? 0 : -3), props =>
             {
                 var total = 0;
                 props.Add("combined", string.Join(",", relevant.TakeWhile(c => (total += c.e.Value.References.Count) < targetVolume)
