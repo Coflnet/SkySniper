@@ -846,6 +846,40 @@ namespace Coflnet.Sky.Sniper
             TestNewAuction(sample);
             found.First(f => f.Finder == LowPricedAuction.FinderType.SNIPER_MEDIAN).TargetPrice.Should().BeInRange(57_000_000, 57_000_050);
         }
+
+        /// <summary>
+        /// Converting costs 16m here. The starting bids leave a profit that is gone if that is subtracted twice.
+        /// </summary>
+        [TestCase("valuedropped", 1, 100_000_000, 70_000_000, 84_000_000)] // ordinary median
+        [TestCase("combined", 1, 100_000_000, 70_000_000, 82_000_000)] // combined references count 2% less
+        [TestCase("by", 3, 100_000_000, 70_000_000, 80_000_000)] // lower full key, second hit counts 5% less
+        [TestCase("combined", 1, 600_000_000, 535_000_000, 586_000_000, "PERFECT")] // the 20m gem adds 14m
+        public void WitherBladePaysConversionOnce(string prop, int enchantCount, long price, long startingBid, long target, string gem = null)
+        {
+            SetBazaarPrice("GIANT_FRAGMENT_LASER", 2_000_000);
+            SetBazaarPrice("PERFECT_JASPER_GEM", 20_000_000);
+            SetBazaarPrice("ENCHANTMENT_GROWTH_6", 6_200_000);
+            SetBazaarPrice("ENCHANTMENT_PROTECTION_6", 6_200_000);
+            SetBazaarPrice("ENCHANTMENT_MANA_VAMPIRE_4", 2_100_000);
+            var reference = Dupplicate(highestValAuction);
+            reference.Tag = "HYPERION";
+            reference.FlatenedNBT = new();
+            reference.Enchantments = [];
+            reference.HighestBidAmount = price;
+            AddVolume(reference, 6);
+            var sample = Dupplicate(reference);
+            sample.Tag = "SCYLLA";
+            sample.StartingBid = startingBid;
+            Enchantment[] enchants = [new(Enchantment.EnchantmentType.growth, 6),
+                new(Enchantment.EnchantmentType.protection, 6), new(Enchantment.EnchantmentType.mana_vampire, 4)];
+            sample.Enchantments = enchants.Take(enchantCount).ToList();
+            if (gem != null)
+                sample.FlatenedNBT = new() { { "JASPER_0", gem } };
+            found.Clear();
+            TestNewAuction(sample);
+            found.First(f => f.AdditionalProps?.ContainsKey(prop) == true).TargetPrice.Should().Be(target);
+        }
+
         [Test]
         public void HigherValueCheckChecksSmallerValueForHigherPrice()
         {
