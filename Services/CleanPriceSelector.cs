@@ -30,6 +30,22 @@ public static class CleanPriceSelector
 
     private record Candidate(int Extras, long Price, bool WellSupported);
 
+    /// <param name="lookups">The price lookups by item (group) tag</param>
+    /// <param name="starredUpgrades">Starred items stored in the lookup of their base item, see <see cref="SniperService.GetStarredUpgrades"/></param>
+    public static Dictionary<string, long> Select(IEnumerable<KeyValuePair<string, PriceLookup>> lookups,
+        IEnumerable<(string tag, string baseTag, long? upgradeCost)> starredUpgrades)
+    {
+        var dictionary = Select(lookups);
+        foreach (var (tag, baseTag, upgradeCost) in starredUpgrades)
+        {
+            // a lookup stored under the starred tag is a leftover from before its sales moved to the base item
+            dictionary.Remove(tag);
+            if (upgradeCost != null && dictionary.TryGetValue(baseTag, out var basePrice))
+                dictionary[tag] = basePrice + upgradeCost.Value;
+        }
+        return dictionary;
+    }
+
     public static Dictionary<string, long> Select(IEnumerable<KeyValuePair<string, PriceLookup>> lookups)
     {
         var today = SniperService.GetDay();

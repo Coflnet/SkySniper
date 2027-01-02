@@ -517,7 +517,7 @@ namespace Coflnet.Sky.Sniper.Controllers
         [ResponseCache(Duration = 1800, Location = ResponseCacheLocation.Any, NoStore = false)]
         public Dictionary<string, long> CleanPrices()
         {
-            return CleanPriceSelector.Select(service.Lookups);
+            return CleanPriceSelector.Select(service.Lookups, service.GetStarredUpgrades());
         }
 
         public class Result

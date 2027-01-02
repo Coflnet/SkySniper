@@ -1950,7 +1950,7 @@ ORDER BY l.`AuctionId`  DESC;
 
         private static void UpdateFraggedAndRune(string itemTag)
         {
-            if (itemTag.StartsWith("STARRED_") &&
+            if (itemTag.StartsWith(StarredPrefix) &&
             // midas and daedalus needs golden fragments which are expensive
             !MidasTags.Contains(itemTag) && !itemTag.StartsWith("STARRED_DAEDALUS_AXE"))
             {
@@ -6496,6 +6496,7 @@ ORDER BY l.`AuctionId`  DESC;
         // GetAuctionGroupTag/IsRune concurrently — HashSet.Contains racing Add (resize) is undefined behavior.
         private static readonly ConcurrentDictionary<string, byte> CombinableStarred = new(SlayerUpgrades.Keys.Select(tag => KeyValuePair.Create(tag, (byte)0)));
         private static readonly ConcurrentDictionary<string, byte> RuneLookup = new();
+        private const string StarredPrefix = "STARRED_";
         /// <summary>
         /// Remaps item tags into one item if they are easily switchable
         /// </summary>
@@ -6506,19 +6507,30 @@ ORDER BY l.`AuctionId`  DESC;
             if (HyperionGroup.Contains(itemGroupTag))
                 return ("HYPERION", GetPriceForItem("GIANT_FRAGMENT_LASER") * 8); // easily craftable from one into the other
             if (CombinableStarred.ContainsKey(itemGroupTag))
-            {
-                if (SlayerUpgrades.TryGetValue(itemGroupTag, out var upgrade))
-                {
-                    var materials = GetPriceForItem(upgrade.fragment) * upgrade.fragments + GetPriceForItem(upgrade.drop) * upgrade.drops;
-                    // same 7/8 discount as fragged dungeon items, some value is lost on craft
-                    return (itemGroupTag[8..], materials * 7 / 8);
-                }
-                // technically neds 8 for crafting but looses the value on craft so using 7
-                var isFrozen = WinterFragmentGroup.Contains(itemGroupTag);
-                var cost = GetPriceForItem(isFrozen ? "WINTER_FRAGMENT" : "LIVID_FRAGMENT") * 7;
-                return (itemGroupTag[8..], cost);
-            }
+                return (itemGroupTag[StarredPrefix.Length..], StarredUpgradeCost(itemGroupTag) ?? 0);
             return (itemGroupTag, 0);
+        }
+
+        /// <summary>
+        /// The starred items that share a lookup with their base item, with the value their upgrade adds to it.
+        /// The value is null while an upgrade material has no price, the item would look as cheap as the base item.
+        /// </summary>
+        internal IEnumerable<(string tag, string baseTag, long? upgradeCost)> GetStarredUpgrades()
+            => CombinableStarred.Keys.Select(tag => (tag, tag[StarredPrefix.Length..], StarredUpgradeCost(tag, requireAllPrices: true)));
+
+        /// <summary>
+        /// Value of the materials needed to star an item, 7/8 of their price as some value is lost on craft
+        /// </summary>
+        /// <returns>null if <paramref name="requireAllPrices"/> is set and a material has no price</returns>
+        private long? StarredUpgradeCost(string starredTag, bool requireAllPrices = false)
+        {
+            if (!SlayerUpgrades.TryGetValue(starredTag, out var upgrade))
+                upgrade = (WinterFragmentGroup.Contains(starredTag) ? "WINTER_FRAGMENT" : "LIVID_FRAGMENT", 8, null, 0);
+            var fragmentPrice = GetPriceForItem(upgrade.fragment);
+            var dropPrice = upgrade.drop == null ? 0 : GetPriceForItem(upgrade.drop);
+            if (requireAllPrices && (fragmentPrice == 0 || upgrade.drop != null && dropPrice == 0))
+                return null;
+            return (fragmentPrice * upgrade.fragments + dropPrice * upgrade.drops) * 7 / 8;
         }
 
         private static bool ShouldIgnoreMostSimilar(SaveAuction auction)
