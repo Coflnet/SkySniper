@@ -5,6 +5,7 @@ using AwesomeAssertions;
 using Coflnet.Sky.Core;
 using Coflnet.Sky.Sniper.Models;
 using MessagePack;
+using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 
 namespace Coflnet.Sky.Sniper.Services;
@@ -170,6 +171,78 @@ public class CleanPriceSelectorTests
         lookup.Lookup[CleanKey()] = Bucket(12_000, references: 40, overDays: 10);
 
         Select(lookup).Should().NotContainKey("SCYLLA");
+    }
+
+    /// <summary>
+    /// STARRED_POOCH_SWORD had no clean price because its sales are stored with the base item
+    /// </summary>
+    [Test]
+    public void SlayerStarredItemIsPricedFromBaseItemAndMaterials()
+    {
+        var service = ServiceWith(("POOCH_SWORD", 27_000_000), ("SVEN_FRAGMENT", 80_000), ("GOLDEN_TOOTH", 140_000));
+
+        var prices = CleanPriceSelector.Select(service.Lookups, service.GetStarredUpgrades());
+
+        prices["POOCH_SWORD"].Should().Be(27_000_000);
+        prices["STARRED_POOCH_SWORD"].Should().Be(27_000_000 + (18 * 80_000 + 128 * 140_000) * 7 / 8);
+    }
+
+    [TestCase("SHADOW_FURY", "LIVID_FRAGMENT")]
+    [TestCase("GLACIAL_SCYTHE", "WINTER_FRAGMENT")]
+    public void FraggedItemIsPricedFromBaseItemAndFragments(string tag, string fragment)
+    {
+        var service = ServiceWith((tag, 10_000_000), (fragment, 300_000));
+        service.AddLookupData($"STARRED_{tag}", new PriceLookup());
+
+        var prices = CleanPriceSelector.Select(service.Lookups, service.GetStarredUpgrades());
+
+        prices[$"STARRED_{tag}"].Should().Be(10_000_000 + 7 * 300_000);
+    }
+
+    [TestCase("POOCH_SWORD", "SVEN_FRAGMENT")]
+    [TestCase("POOCH_SWORD", "GOLDEN_TOOTH")]
+    [TestCase("SVEN_FRAGMENT", "GOLDEN_TOOTH")]
+    public void StarredItemWithAnUnknownPartIsLeftOut(string firstKnown, string secondKnown)
+    {
+        var service = ServiceWith((firstKnown, 1_000_000), (secondKnown, 140_000));
+
+        CleanPriceSelector.Select(service.Lookups, service.GetStarredUpgrades()).Should().NotContainKey("STARRED_POOCH_SWORD");
+    }
+
+    /// <summary>Lookups stored before the sales moved to the base item are still loaded, but no longer updated</summary>
+    [TestCase("SHADOW_FURY", "LIVID_FRAGMENT", 12_100_000)]
+    [TestCase("SHADOW_FURY", "OTHER", null)]
+    [TestCase("OTHER", "LIVID_FRAGMENT", null)]
+    public void LeftoverStarredLookupIsNotUsed(string firstKnown, string secondKnown, long? expected)
+    {
+        var service = ServiceWith((firstKnown, 10_000_000), (secondKnown, 300_000), ("STARRED_SHADOW_FURY", 5_000_000));
+
+        var prices = CleanPriceSelector.Select(service.Lookups, service.GetStarredUpgrades());
+
+        (prices.TryGetValue("STARRED_SHADOW_FURY", out var price) ? price : (long?)null).Should().Be(expected);
+    }
+
+    /// <summary>Midas items need expensive golden fragments, so they keep a lookup and price of their own</summary>
+    [Test]
+    public void StarredItemWithItsOwnLookupKeepsItsPrice()
+    {
+        var service = ServiceWith(("MIDAS_SWORD", 50_000_000), ("STARRED_MIDAS_SWORD", 110_000_000), ("LIVID_FRAGMENT", 300_000));
+
+        var prices = CleanPriceSelector.Select(service.Lookups, service.GetStarredUpgrades());
+
+        prices["STARRED_MIDAS_SWORD"].Should().Be(110_000_000);
+    }
+
+    private static SniperService ServiceWith(params (string tag, long price)[] items)
+    {
+        var service = new SniperService(null, null, NullLogger<SniperService>.Instance, new CraftCostService(null, null));
+        foreach (var (tag, price) in items)
+        {
+            var lookup = new PriceLookup { CleanKey = CleanKey() };
+            lookup.Lookup[CleanKey()] = Bucket(price, references: 40, overDays: 10);
+            service.AddLookupData(tag, lookup);
+        }
+        return service;
     }
 
     private static Dictionary<string, long> Select(PriceLookup lookup)
